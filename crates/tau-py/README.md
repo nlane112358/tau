@@ -1,13 +1,13 @@
 # tau
 
-`tau` is a Python wheel backed by the tau Rust engine. It accepts NumPy arrays directly and works with Pandas or Polars frames after calling `.to_numpy()`. Bulk backtests release the GIL while the engine processes bars. `LiveSession` exposes the same signals, optimiser, risk guard, and portfolio accounting one bar at a time.
+`tau` is a Python wheel backed by the tau Rust engine. Backtests accept float64 NumPy prices shaped `(bars, assets)` or a one-dimensional series for a single asset, plus int64 timestamps. Pandas and Polars frames work after calling `.to_numpy()`. Bulk backtests release the GIL while the engine processes bars. `LiveSession` exposes the same signals, optimiser, risk guard, and portfolio accounting one bar at a time.
 
 ## Install for development
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install maturin numpy
+python -m pip install 'maturin>=1.16,<2' numpy
 maturin develop --manifest-path crates/tau-py/Cargo.toml --generate-stubs
 ```
 

@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust checks & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Check workspace
+        run: cargo check --workspace --all-targets
+
+      - name: Run core tests
+        run: cargo test -p tau
+
+  python:
+    name: Python wheel build & smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install build and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'maturin>=1.16,<2.0' numpy
+
+      - name: Build wheel
+        run: maturin build --manifest-path crates/tau-py/Cargo.toml --release --generate-stubs --out dist
+
+      - name: Install wheel
+        run: python -m pip install --force-reinstall dist/*.whl
+
+      - name: Smoke test Python bindings
+        run: |
+          python - <<'EOF'
+          import numpy as np
+          import tau
+
+          rng = np.random.default_rng(42)
+          n_bars, n_assets = 120, 8
+          symbols = [f"ASSET{i}" for i in range(n_assets)]
+          timestamps = np.arange(n_bars, dtype=np.int64) * 86_400_000_000_000
+          prices = 100.0 * np.exp(
+              np.cumsum(0.01 * rng.standard_normal((n_bars, n_assets)), axis=0)
+          )
+
+          signals = tau.SignalSet(z_clip=3.0)
+          signals.add_short_reversion(0.50, lookback=2)
+          signals.add_vol_zscore(0.35, window=15)
+          signals.add_medium_drift(0.15, lookback=30)
+          optimiser = tau.OptimiserConfig(tc_bps=2.0)
+          risk = tau.RiskConfig(max_drawdown=0.25, mode=tau.KillSwitchMode.Flatten)
+
+          result = tau.run_backtest(
+              symbols=symbols,
+              timestamps=timestamps,
+              prices=prices,
+              signals=signals,
+              optimiser=optimiser,
+              risk=risk,
+          )
+          assert result.stats.bar_count == n_bars
+          assert result.nav_curve().shape == (n_bars,)
+          assert result.drawdown_curve().shape == (n_bars,)
+          assert result.return_curve().shape == (n_bars,)
+          assert result.weights().shape == (n_bars, n_assets)
+
+          features = tau.price_features(prices, window=20)
+          for key in ("log_returns", "momentum", "realised_volatility"):
+              assert features[key].shape == (n_bars, n_assets)
+
+          session = tau.LiveSession(
+              symbols=symbols,
+              signals=signals,
+              optimiser=optimiser,
+              risk=risk,
+          )
+          for bar in range(50):
+              orders = session.on_bar(int(timestamps[bar]), prices[bar])
+              for order in orders:
+                  session.on_fill(
+                      order.asset_idx,
+                      order.side,
+                      order.qty,
+                      float(prices[bar, order.asset_idx]),
+                  )
+          assert session.nav > 0.0
+          assert session.stats().bar_count == 50
+          EOF
