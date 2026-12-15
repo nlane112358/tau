@@ -148,7 +148,7 @@ fn replay_is_deterministic_and_stays_neutral() {
     let stats_b = run_b.run().unwrap();
 
     assert_eq!(stats_a.final_nav, stats_b.final_nav);
-    assert_eq!(stats_a.annualized_sharpe, stats_b.annualized_sharpe);
+    assert_eq!(stats_a.annualised_sharpe, stats_b.annualised_sharpe);
     assert_eq!(stats_a.bar_count, 400);
 
     let net_weight: f64 = run_a.portfolio().current_weights().iter().sum();

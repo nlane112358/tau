@@ -1,6 +1,4 @@
-use crate::domain::{
-    Fill, MarketSnapshot, Order, PerformanceStats, PortfolioState, PriceHistory,
-};
+use crate::domain::{Fill, MarketSnapshot, Order, PerformanceStats, PortfolioState, PriceHistory};
 use crate::error::TauError;
 use crate::optimiser::Optimiser;
 use crate::risk::{RiskDecision, RiskGuard};

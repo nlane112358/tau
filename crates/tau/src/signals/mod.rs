@@ -130,9 +130,7 @@ pub struct VolAdjustedZScore {
 impl VolAdjustedZScore {
     pub fn new(window: usize) -> Result<Self, TauError> {
         if window < 2 {
-            return Err(TauError::InvalidConfig(
-                "window must be at least 2".into(),
-            ));
+            return Err(TauError::InvalidConfig("window must be at least 2".into()));
         }
         Ok(Self { window })
     }

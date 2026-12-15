@@ -151,8 +151,8 @@ impl<R: RiskModel> Optimiser for L1NeutralOptimiser<R> {
 
         let max_a = alpha.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
         let max_v2 = vols.iter().map(|v| v * v).fold(1e-6_f64, f64::max);
-        let span = max_a + tc + self.config.risk_aversion * max_v2 * self.config.max_single_weight
-            + 0.5;
+        let span =
+            max_a + tc + self.config.risk_aversion * max_v2 * self.config.max_single_weight + 0.5;
 
         let (mut lo, mut hi) = (-span, span);
         for _ in 0..50 {

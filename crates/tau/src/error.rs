@@ -5,9 +5,9 @@ use std::fmt;
 pub enum TauError {
     InvalidConfig(String),
     DimensionMismatch { expected: usize, actual: usize },
-    InvalidMarketData(String), 
-    RiskBreach(String), 
-    FeedError(String), 
+    InvalidMarketData(String),
+    RiskBreach(String),
+    FeedError(String),
     BrokerError(String),
 }
 

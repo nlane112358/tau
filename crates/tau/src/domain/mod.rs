@@ -103,7 +103,7 @@ pub struct Fill {
 pub struct PerformanceStats {
     pub final_nav: f64,
     pub total_return: f64,
-    pub annualized_sharpe: f64,
+    pub annualised_sharpe: f64,
     pub max_drawdown: f64,
     pub avg_bar_turnover: f64,
     pub total_fees: f64,
@@ -307,7 +307,7 @@ impl PortfolioState {
         let final_nav = self.nav();
         let total_return = final_nav / self.starting_cash - 1.0;
 
-        let (annualized_sharpe, positive_bar_rate) = if self.bar_returns.len() >= 2 {
+        let (annualised_sharpe, positive_bar_rate) = if self.bar_returns.len() >= 2 {
             let n = self.bar_returns.len() as f64;
             let mean = self.bar_returns.iter().sum::<f64>() / n;
             let var = self
@@ -337,7 +337,7 @@ impl PortfolioState {
         PerformanceStats {
             final_nav,
             total_return,
-            annualized_sharpe,
+            annualised_sharpe,
             max_drawdown: self.max_drawdown,
             avg_bar_turnover,
             total_fees: self.total_fees,

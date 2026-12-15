@@ -1,9 +1,9 @@
-pub mod domain; 
-pub mod engine; 
-pub mod error; 
-pub mod optimiser; 
-pub mod risk; 
-pub mod signals; 
+pub mod domain;
+pub mod engine;
+pub mod error;
+pub mod optimiser;
+pub mod risk;
+pub mod signals;
 
 pub mod prelude {
     pub use crate::domain::{
