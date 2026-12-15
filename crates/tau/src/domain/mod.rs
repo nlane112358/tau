@@ -303,6 +303,44 @@ impl PortfolioState {
         Ok(())
     }
 
+    /// Applies one bar of cash interest (on positive cash) and short-borrow fee
+    /// (on the absolute market value of short positions).
+    pub fn apply_carry(
+        &mut self,
+        cash_rate_annual: f64,
+        short_borrow_bps_annual: f64,
+        bars_per_year: f64,
+    ) -> Result<(), TauError> {
+        if !cash_rate_annual.is_finite()
+            || !short_borrow_bps_annual.is_finite()
+            || short_borrow_bps_annual < 0.0
+            || !bars_per_year.is_finite()
+            || bars_per_year <= 0.0
+        {
+            return Err(TauError::InvalidConfig(
+                "carry parameters must be finite with short_borrow_bps_annual >= 0 and bars_per_year > 0"
+                    .into(),
+            ));
+        }
+        if cash_rate_annual == 0.0 && short_borrow_bps_annual == 0.0 {
+            return Ok(());
+        }
+
+        let cash_interest = self.cash.max(0.0) * (cash_rate_annual / bars_per_year);
+        let short_notional: f64 = self
+            .shares
+            .iter()
+            .zip(&self.last_prices)
+            .filter_map(|(&q, &p)| if q < 0.0 { Some((-q) * p) } else { None })
+            .sum();
+        let borrow_fee = short_notional * ((short_borrow_bps_annual * 1e-4) / bars_per_year);
+
+        self.cash += cash_interest - borrow_fee;
+        self.total_fees += borrow_fee;
+        self.update_drawdown();
+        Ok(())
+    }
+
     pub fn stats(&self, bars_per_year: f64) -> PerformanceStats {
         let final_nav = self.nav();
         let total_return = final_nav / self.starting_cash - 1.0;

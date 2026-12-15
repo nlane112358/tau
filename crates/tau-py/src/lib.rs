@@ -1,7 +1,7 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use numpy::ndarray::Axis;
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArrayDyn};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArrayDyn};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
@@ -120,21 +120,46 @@ impl From<PyKillSwitchMode> for KillSwitchMode {
 
 #[derive(Clone, Copy)]
 enum SignalSpec {
-    ShortTermReversion { weight: f64, lookback: usize },
-    VolAdjustedZScore { weight: f64, window: usize },
-    MediumTermDrift { weight: f64, lookback: usize },
+    ShortTermReversion {
+        weight: f64,
+        lookback: usize,
+    },
+    VolAdjustedZScore {
+        weight: f64,
+        window: usize,
+    },
+    MediumTermDrift {
+        weight: f64,
+        lookback: usize,
+    },
+    SkipMonthMomentum {
+        weight: f64,
+        lookback: usize,
+        skip: usize,
+    },
+    VolScaledMomentum {
+        weight: f64,
+        lookback: usize,
+        skip: usize,
+    },
 }
 
 #[pyclass(name = "SignalSet")]
 #[derive(Clone)]
 struct PySignalSet {
     z_clip: f64,
+    cross_sectional: bool,
+    group_ids: Option<Vec<usize>>,
     specs: Vec<SignalSpec>,
 }
 
 impl PySignalSet {
     fn build_blender(&self) -> Result<SignalBlender, TauError> {
-        let mut blender = SignalBlender::new(self.z_clip)?;
+        let mut blender =
+            SignalBlender::new(self.z_clip)?.with_cross_sectional(self.cross_sectional);
+        if let Some(groups) = &self.group_ids {
+            blender = blender.with_groups(groups.clone())?;
+        }
         for &spec in &self.specs {
             blender = match spec {
                 SignalSpec::ShortTermReversion { weight, lookback } => {
@@ -146,6 +171,16 @@ impl PySignalSet {
                 SignalSpec::MediumTermDrift { weight, lookback } => {
                     blender.add_signal(weight, MediumTermDrift::new(lookback)?)
                 }
+                SignalSpec::SkipMonthMomentum {
+                    weight,
+                    lookback,
+                    skip,
+                } => blender.add_signal(weight, SkipMonthMomentum::new(lookback, skip)?),
+                SignalSpec::VolScaledMomentum {
+                    weight,
+                    lookback,
+                    skip,
+                } => blender.add_signal(weight, VolScaledMomentum::new(lookback, skip)?),
             };
         }
         Ok(blender)
@@ -160,6 +195,8 @@ impl PySignalSet {
         let _ = SignalBlender::new(z_clip).map_err(to_py_err)?;
         Ok(Self {
             z_clip,
+            cross_sectional: true,
+            group_ids: None,
             specs: Vec::new(),
         })
     }
@@ -191,6 +228,49 @@ impl PySignalSet {
         Ok(())
     }
 
+    #[pyo3(signature = (weight, lookback=252, skip=21))]
+    fn add_skip_momentum(&mut self, weight: f64, lookback: usize, skip: usize) -> PyResult<()> {
+        validate_signal_weight(weight)?;
+        let _ = SkipMonthMomentum::new(lookback, skip).map_err(to_py_err)?;
+        self.specs.push(SignalSpec::SkipMonthMomentum {
+            weight,
+            lookback,
+            skip,
+        });
+        Ok(())
+    }
+
+    #[pyo3(signature = (weight, lookback=126, skip=21))]
+    fn add_vol_scaled_momentum(
+        &mut self,
+        weight: f64,
+        lookback: usize,
+        skip: usize,
+    ) -> PyResult<()> {
+        validate_signal_weight(weight)?;
+        let _ = VolScaledMomentum::new(lookback, skip).map_err(to_py_err)?;
+        self.specs.push(SignalSpec::VolScaledMomentum {
+            weight,
+            lookback,
+            skip,
+        });
+        Ok(())
+    }
+
+    /// Assigns each asset to a group (e.g., sector or asset class) for within-group z-scoring.
+    fn set_groups(&mut self, group_ids: Vec<usize>) -> PyResult<()> {
+        if group_ids.is_empty() {
+            return Err(PyValueError::new_err("group_ids cannot be empty"));
+        }
+        self.group_ids = Some(group_ids);
+        Ok(())
+    }
+
+    /// Toggles cross-sectional z-scoring (`True`) vs raw winsorized time-series scores (`False`).
+    fn set_cross_sectional(&mut self, enabled: bool) {
+        self.cross_sectional = enabled;
+    }
+
     fn __len__(&self) -> usize {
         self.specs.len()
     }
@@ -213,31 +293,48 @@ struct PyOptimiserConfig {
     max_gross_leverage: f64,
     vol_window: usize,
     vol_floor: f64,
+    vol_model: String,
+    ewma_decay: f64,
+    cov_shrinkage: Option<f64>,
 }
 
 impl PyOptimiserConfig {
-    fn build_optimiser(&self) -> Result<L1NeutralOptimiser<DiagonalVolModel>, TauError> {
-        if !self.risk_aversion.is_finite()
-            || !self.expected_ic.is_finite()
-            || !self.tc_bps.is_finite()
-            || !self.max_single_weight.is_finite()
-            || !self.max_gross_leverage.is_finite()
-        {
-            return Err(TauError::InvalidConfig(
-                "optimiser settings must be finite".into(),
-            ));
+    fn build_optimiser(&self) -> Result<Box<dyn Optimiser>, TauError> {
+        let neutral = L1NeutralConfig {
+            risk_aversion: self.risk_aversion,
+            expected_ic: self.expected_ic,
+            tc_bps: self.tc_bps,
+            max_single_weight: self.max_single_weight,
+            max_gross_leverage: self.max_gross_leverage,
+        };
+        let use_ewma = match self.vol_model.as_str() {
+            "sma" => false,
+            "ewma" => true,
+            other => {
+                return Err(TauError::InvalidConfig(format!(
+                    "vol_model must be 'sma' or 'ewma', got '{other}'"
+                )));
+            }
+        };
+
+        if let Some(shrinkage) = self.cov_shrinkage {
+            let opt = ShrunkCovOptimiser::new(ShrunkCovConfig {
+                neutral,
+                window: self.vol_window,
+                shrinkage,
+                vol_floor: self.vol_floor,
+                ewma_decay: use_ewma.then_some(self.ewma_decay),
+            })?;
+            return Ok(Box::new(opt));
         }
-        let risk_model = DiagonalVolModel::new(self.vol_window, self.vol_floor)?;
-        L1NeutralOptimiser::new(
-            L1NeutralConfig {
-                risk_aversion: self.risk_aversion,
-                expected_ic: self.expected_ic,
-                tc_bps: self.tc_bps,
-                max_single_weight: self.max_single_weight,
-                max_gross_leverage: self.max_gross_leverage,
-            },
-            risk_model,
-        )
+
+        if use_ewma {
+            let risk_model = EwmaVolModel::new(self.vol_window, self.ewma_decay, self.vol_floor)?;
+            Ok(Box::new(L1NeutralOptimiser::new(neutral, risk_model)?))
+        } else {
+            let risk_model = DiagonalVolModel::new(self.vol_window, self.vol_floor)?;
+            Ok(Box::new(L1NeutralOptimiser::new(neutral, risk_model)?))
+        }
     }
 }
 
@@ -252,7 +349,11 @@ impl PyOptimiserConfig {
         max_gross_leverage=2.0,
         vol_window=20,
         vol_floor=1e-4,
+        vol_model="sma",
+        ewma_decay=0.94,
+        cov_shrinkage=None,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         risk_aversion: f64,
         expected_ic: f64,
@@ -261,6 +362,9 @@ impl PyOptimiserConfig {
         max_gross_leverage: f64,
         vol_window: usize,
         vol_floor: f64,
+        vol_model: &str,
+        ewma_decay: f64,
+        cov_shrinkage: Option<f64>,
     ) -> PyResult<Self> {
         let config = Self {
             risk_aversion,
@@ -270,6 +374,9 @@ impl PyOptimiserConfig {
             max_gross_leverage,
             vol_window,
             vol_floor,
+            vol_model: vol_model.to_owned(),
+            ewma_decay,
+            cov_shrinkage,
         };
         let _ = config.build_optimiser().map_err(to_py_err)?;
         Ok(config)
@@ -450,6 +557,8 @@ impl PyBacktestResult {
 struct SimBroker {
     slippage_bps: f64,
     commission_bps: f64,
+    exec_prices: Option<HashMap<i64, Vec<f64>>>,
+    exec_slippage: Option<HashMap<i64, Vec<f64>>>,
 }
 
 impl Broker for SimBroker {
@@ -458,12 +567,23 @@ impl Broker for SimBroker {
         orders: &[Order],
         snapshot: &MarketSnapshot,
     ) -> Result<Vec<Fill>, TauError> {
-        let slippage = self.slippage_bps * 1e-4;
+        let default_slippage = self.slippage_bps * 1e-4;
         let commission = self.commission_bps * 1e-4;
+        let ref_prices = self
+            .exec_prices
+            .as_ref()
+            .and_then(|map| map.get(&snapshot.ts_ns))
+            .map_or(snapshot.prices.as_slice(), Vec::as_slice);
+        let slip_row = self
+            .exec_slippage
+            .as_ref()
+            .and_then(|map| map.get(&snapshot.ts_ns))
+            .map(Vec::as_slice);
         Ok(orders
             .iter()
             .map(|order| {
-                let mid = snapshot.prices[order.asset_idx];
+                let mid = ref_prices[order.asset_idx];
+                let slippage = slip_row.map_or(default_slippage, |row| row[order.asset_idx] * 1e-4);
                 let fill_price = match order.side {
                     Side::Buy => mid * (1.0 + slippage),
                     Side::Sell => mid * (1.0 - slippage),
@@ -480,6 +600,41 @@ impl Broker for SimBroker {
     }
 }
 
+fn validate_matrix(
+    name: &str,
+    arr: PyReadonlyArray2<'_, f64>,
+    bar_count: usize,
+    asset_count: usize,
+    min_val: Option<f64>,
+    max_excl: Option<f64>,
+) -> PyResult<Vec<Vec<f64>>> {
+    let view = arr.as_array();
+    if view.shape() != [bar_count, asset_count] {
+        return Err(PyValueError::new_err(format!(
+            "{name} shape {:?} does not match ({bar_count}, {asset_count})",
+            view.shape()
+        )));
+    }
+    let mut out = Vec::with_capacity(bar_count);
+    for bar in 0..bar_count {
+        let row = view.index_axis(Axis(0), bar);
+        let mut vals = Vec::with_capacity(asset_count);
+        for (asset, &v) in row.iter().enumerate() {
+            if !v.is_finite()
+                || min_val.is_some_and(|lo| v < lo)
+                || max_excl.is_some_and(|hi| v >= hi)
+            {
+                return Err(PyValueError::new_err(format!(
+                    "{name}[{bar}, {asset}] is invalid: {v}"
+                )));
+            }
+            vals.push(v);
+        }
+        out.push(vals);
+    }
+    Ok(out)
+}
+
 #[pyfunction]
 #[pyo3(signature = (
     symbols,
@@ -493,6 +648,18 @@ impl Broker for SimBroker {
     commission_bps=0.0,
     min_trade_notional=50.0,
     bars_per_year=252.0,
+    rebalance_every=1,
+    execution_delay_bars=0,
+    cash_rate_annual=0.0,
+    short_borrow_bps_annual=0.0,
+    external_scores=None,
+    execution_prices=None,
+    cash_rates=None,
+    tc_bps_matrix=None,
+    slippage_bps_matrix=None,
+    neutral_groups=None,
+    neutral_betas=None,
+    target_vol_annual=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn run_backtest(
@@ -508,32 +675,159 @@ fn run_backtest(
     commission_bps: f64,
     min_trade_notional: f64,
     bars_per_year: f64,
+    rebalance_every: usize,
+    execution_delay_bars: usize,
+    cash_rate_annual: f64,
+    short_borrow_bps_annual: f64,
+    external_scores: Option<PyReadonlyArray2<'_, f64>>,
+    execution_prices: Option<PyReadonlyArray2<'_, f64>>,
+    cash_rates: Option<PyReadonlyArray1<'_, f64>>,
+    tc_bps_matrix: Option<PyReadonlyArray2<'_, f64>>,
+    slippage_bps_matrix: Option<PyReadonlyArray2<'_, f64>>,
+    neutral_groups: Option<Vec<usize>>,
+    neutral_betas: Option<PyReadonlyArray2<'_, f64>>,
+    target_vol_annual: Option<f64>,
 ) -> PyResult<PyBacktestResult> {
     let rows = rows_from_numpy(&prices)?;
     let bar_count = rows.len();
     let asset_count = rows[0].len();
-    let snapshots = {
-        let timestamp_values = timestamps.as_array();
-        if timestamp_values.len() != bar_count {
-            return Err(PyValueError::new_err(format!(
-                "timestamps length ({}) does not match prices rows ({bar_count})",
-                timestamp_values.len()
-            )));
-        }
-        if symbols.len() != asset_count {
-            return Err(PyValueError::new_err(format!(
-                "symbols length ({}) does not match prices columns ({asset_count})",
-                symbols.len()
-            )));
-        }
+    let ts_vec: Vec<i64> = timestamps.as_array().iter().copied().collect();
+    if ts_vec.len() != bar_count {
+        return Err(PyValueError::new_err(format!(
+            "timestamps length ({}) does not match prices rows ({bar_count})",
+            ts_vec.len()
+        )));
+    }
+    if symbols.len() != asset_count {
+        return Err(PyValueError::new_err(format!(
+            "symbols length ({}) does not match prices columns ({asset_count})",
+            symbols.len()
+        )));
+    }
 
-        timestamp_values
-            .iter()
-            .copied()
-            .zip(rows)
-            .map(|(ts_ns, prices)| MarketSnapshot { ts_ns, prices })
-            .collect::<VecDeque<_>>()
+    let ext_rows = match external_scores {
+        Some(arr) => Some(validate_matrix(
+            "external_scores",
+            arr,
+            bar_count,
+            asset_count,
+            None,
+            None,
+        )?),
+        None => None,
     };
+
+    let tc_rows = match tc_bps_matrix {
+        Some(arr) => Some(validate_matrix(
+            "tc_bps_matrix",
+            arr,
+            bar_count,
+            asset_count,
+            Some(0.0),
+            None,
+        )?),
+        None => None,
+    };
+
+    let beta_rows = match neutral_betas {
+        Some(arr) => Some(validate_matrix(
+            "neutral_betas",
+            arr,
+            bar_count,
+            asset_count,
+            None,
+            None,
+        )?),
+        None => None,
+    };
+
+    let exec_map: Option<HashMap<i64, Vec<f64>>> = match execution_prices {
+        Some(arr) => {
+            let mat = validate_matrix(
+                "execution_prices",
+                arr,
+                bar_count,
+                asset_count,
+                Some(f64::MIN_POSITIVE),
+                None,
+            )?;
+            let mut map = HashMap::with_capacity(bar_count);
+            for (&ts_ns, vals) in ts_vec.iter().zip(mat) {
+                if map.insert(ts_ns, vals).is_some() {
+                    return Err(PyValueError::new_err(
+                        "timestamps must be unique when execution_prices is provided",
+                    ));
+                }
+            }
+            Some(map)
+        }
+        None => None,
+    };
+
+    let slip_map: Option<HashMap<i64, Vec<f64>>> = match slippage_bps_matrix {
+        Some(arr) => {
+            let mat = validate_matrix(
+                "slippage_bps_matrix",
+                arr,
+                bar_count,
+                asset_count,
+                Some(0.0),
+                Some(10_000.0),
+            )?;
+            let mut map = HashMap::with_capacity(bar_count);
+            for (&ts_ns, vals) in ts_vec.iter().zip(mat) {
+                if map.insert(ts_ns, vals).is_some() {
+                    return Err(PyValueError::new_err(
+                        "timestamps must be unique when slippage_bps_matrix is provided",
+                    ));
+                }
+            }
+            Some(map)
+        }
+        None => None,
+    };
+
+    if let Some(groups) = &neutral_groups {
+        if groups.len() != asset_count {
+            return Err(PyValueError::new_err(format!(
+                "neutral_groups length ({}) does not match prices columns ({asset_count})",
+                groups.len()
+            )));
+        }
+    }
+
+    if let Some(tv) = target_vol_annual {
+        if !tv.is_finite() || tv <= 0.0 {
+            return Err(PyValueError::new_err(
+                "target_vol_annual must be finite and positive",
+            ));
+        }
+    }
+
+    let cash_rate_vec: Option<Vec<f64>> = match cash_rates {
+        Some(arr) => {
+            let vals: Vec<f64> = arr.as_array().iter().copied().collect();
+            if vals.len() != bar_count {
+                return Err(PyValueError::new_err(format!(
+                    "cash_rates length ({}) does not match prices rows ({bar_count})",
+                    vals.len()
+                )));
+            }
+            if let Some((idx, _)) = vals.iter().enumerate().find(|(_, r)| !r.is_finite()) {
+                return Err(PyValueError::new_err(format!(
+                    "cash_rates[{idx}] must be finite"
+                )));
+            }
+            Some(vals)
+        }
+        None => None,
+    };
+
+    let snapshots: VecDeque<MarketSnapshot> = ts_vec
+        .into_iter()
+        .zip(rows)
+        .map(|(ts_ns, prices)| MarketSnapshot { ts_ns, prices })
+        .collect();
     drop(timestamps);
     drop(prices);
 
@@ -573,17 +867,24 @@ fn run_backtest(
     let engine_config = EngineConfig {
         min_trade_notional,
         bars_per_year,
+        rebalance_every,
+        execution_delay_bars,
+        cash_rate_annual,
+        short_borrow_bps_annual,
     };
     drop(signals);
     drop(optimiser);
     drop(risk);
 
+    let target_bar_vol = target_vol_annual.map(|tv| tv / bars_per_year.sqrt());
     let (stats, nav_curve, drawdown_curve, returns, weights, flatten_events) = py
         .detach(move || -> Result<_, TauError> {
             let feed = VecFeed { snapshots };
             let broker = SimBroker {
                 slippage_bps,
                 commission_bps,
+                exec_prices: exec_map,
+                exec_slippage: slip_map,
             };
             let mut engine = TradingEngine::new(
                 feed,
@@ -600,7 +901,37 @@ fn run_backtest(
             let mut returns = Vec::with_capacity(bar_count);
             let mut weights = Vec::with_capacity(bar_count);
             let mut previous_nav = starting_cash;
-            while engine.step()? {
+            let mut bar = 0usize;
+            loop {
+                if let Some(rates) = &cash_rate_vec {
+                    if let Some(&rate) = rates.get(bar) {
+                        engine.set_cash_rate_annual(rate)?;
+                    }
+                }
+                let exp_storage: Option<[Vec<f64>; 1]> = beta_rows
+                    .as_ref()
+                    .and_then(|rows| rows.get(bar))
+                    .cloned()
+                    .map(|row| [row]);
+                let ctx = RebalanceContext {
+                    tc_bps: tc_rows
+                        .as_ref()
+                        .and_then(|rows| rows.get(bar))
+                        .map(Vec::as_slice),
+                    neutral_exposures: exp_storage.as_ref().map(|rows| rows.as_slice()),
+                    neutral_groups: neutral_groups.as_deref(),
+                    target_bar_vol,
+                };
+                if !engine.step_with_context(
+                    ext_rows
+                        .as_ref()
+                        .and_then(|rows| rows.get(bar))
+                        .map(Vec::as_slice),
+                    &ctx,
+                )? {
+                    break;
+                }
+                bar += 1;
                 let portfolio = engine.portfolio();
                 let nav = portfolio.nav();
                 nav_curve.push(nav);
@@ -711,11 +1042,15 @@ fn price_features<'py>(
 #[pyclass(name = "LiveSession")]
 struct PyLiveSession {
     blender: SignalBlender,
-    optimiser: L1NeutralOptimiser<DiagonalVolModel>,
+    optimiser: Box<dyn Optimiser>,
     risk_guard: RiskGuard,
     history: PriceHistory,
     portfolio: PortfolioState,
     min_trade_notional: f64,
+    rebalance_every: usize,
+    neutral_groups: Option<Vec<usize>>,
+    target_bar_vol: Option<f64>,
+    ready_bars: usize,
     flatten_events: u64,
 }
 
@@ -729,7 +1064,12 @@ impl PyLiveSession {
         risk,
         starting_cash=100_000.0,
         min_trade_notional=50.0,
+        rebalance_every=1,
+        neutral_groups=None,
+        target_vol_annual=None,
+        bars_per_year=252.0,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         symbols: Vec<String>,
         signals: PyRef<'_, PySignalSet>,
@@ -737,16 +1077,53 @@ impl PyLiveSession {
         risk: PyRef<'_, PyRiskConfig>,
         starting_cash: f64,
         min_trade_notional: f64,
+        rebalance_every: usize,
+        neutral_groups: Option<Vec<usize>>,
+        target_vol_annual: Option<f64>,
+        bars_per_year: f64,
     ) -> PyResult<Self> {
         if !min_trade_notional.is_finite() || min_trade_notional <= 0.0 {
             return Err(PyValueError::new_err(
                 "min_trade_notional must be finite and positive",
             ));
         }
+        if rebalance_every == 0 {
+            return Err(PyValueError::new_err("rebalance_every must be at least 1"));
+        }
+        if !bars_per_year.is_finite() || bars_per_year <= 0.0 {
+            return Err(PyValueError::new_err(
+                "bars_per_year must be finite and positive",
+            ));
+        }
+        let target_bar_vol = match target_vol_annual {
+            Some(tv) if !tv.is_finite() || tv <= 0.0 => {
+                return Err(PyValueError::new_err(
+                    "target_vol_annual must be finite and positive",
+                ));
+            }
+            Some(tv) => Some(tv / bars_per_year.sqrt()),
+            None => None,
+        };
         let blender = signals.build_blender().map_err(to_py_err)?;
         let optimiser = optimiser.build_optimiser().map_err(to_py_err)?;
         let risk_guard = risk.build_guard().map_err(to_py_err)?;
         let portfolio = PortfolioState::new(starting_cash, symbols).map_err(to_py_err)?;
+        if let Some(groups) = blender.group_ids() {
+            if groups.len() != portfolio.asset_count() {
+                return Err(to_py_err(TauError::DimensionMismatch {
+                    expected: portfolio.asset_count(),
+                    actual: groups.len(),
+                }));
+            }
+        }
+        if let Some(groups) = &neutral_groups {
+            if groups.len() != portfolio.asset_count() {
+                return Err(to_py_err(TauError::DimensionMismatch {
+                    expected: portfolio.asset_count(),
+                    actual: groups.len(),
+                }));
+            }
+        }
         let required_bars = blender.min_bars().max(optimiser.min_bars()).max(2);
         let history =
             PriceHistory::new(portfolio.asset_count(), required_bars).map_err(to_py_err)?;
@@ -758,19 +1135,80 @@ impl PyLiveSession {
             history,
             portfolio,
             min_trade_notional,
+            rebalance_every,
+            neutral_groups,
+            target_bar_vol,
+            ready_bars: 0,
             flatten_events: 0,
         })
     }
 
     /// Feed one live bar and return risk-approved orders for the caller's broker.
+    #[pyo3(signature = (ts_ns, prices, external_score=None, tc_bps=None, neutral_beta=None))]
     fn on_bar<'py>(
         &mut self,
         ts_ns: i64,
         prices: PyReadonlyArray1<'py, f64>,
+        external_score: Option<PyReadonlyArray1<'py, f64>>,
+        tc_bps: Option<PyReadonlyArray1<'py, f64>>,
+        neutral_beta: Option<PyReadonlyArray1<'py, f64>>,
     ) -> PyResult<Vec<PyOrder>> {
         let snapshot = MarketSnapshot {
             ts_ns,
             prices: prices.as_array().iter().copied().collect(),
+        };
+        let n = self.portfolio.asset_count();
+        let ext_vec: Option<Vec<f64>> = match external_score {
+            Some(arr) => {
+                let vals: Vec<f64> = arr.as_array().iter().copied().collect();
+                if vals.len() != n {
+                    return Err(to_py_err(TauError::DimensionMismatch {
+                        expected: n,
+                        actual: vals.len(),
+                    }));
+                }
+                if vals.iter().any(|x| !x.is_finite()) {
+                    return Err(PyValueError::new_err(
+                        "external_score values must be finite",
+                    ));
+                }
+                Some(vals)
+            }
+            None => None,
+        };
+        let tc_vec: Option<Vec<f64>> = match tc_bps {
+            Some(arr) => {
+                let vals: Vec<f64> = arr.as_array().iter().copied().collect();
+                if vals.len() != n {
+                    return Err(to_py_err(TauError::DimensionMismatch {
+                        expected: n,
+                        actual: vals.len(),
+                    }));
+                }
+                if vals.iter().any(|&x| !x.is_finite() || x < 0.0) {
+                    return Err(PyValueError::new_err(
+                        "tc_bps values must be finite and non-negative",
+                    ));
+                }
+                Some(vals)
+            }
+            None => None,
+        };
+        let beta_storage: Option<[Vec<f64>; 1]> = match neutral_beta {
+            Some(arr) => {
+                let vals: Vec<f64> = arr.as_array().iter().copied().collect();
+                if vals.len() != n {
+                    return Err(to_py_err(TauError::DimensionMismatch {
+                        expected: n,
+                        actual: vals.len(),
+                    }));
+                }
+                if vals.iter().any(|x| !x.is_finite()) {
+                    return Err(PyValueError::new_err("neutral_beta values must be finite"));
+                }
+                Some([vals])
+            }
+            None => None,
         };
         self.history.push(&snapshot).map_err(to_py_err)?;
         self.portfolio
@@ -781,22 +1219,52 @@ impl PyLiveSession {
             return Ok(Vec::new());
         }
 
-        let scores = self.blender.score(&self.history);
-        let previous_weights = self.portfolio.current_weights();
-        let proposed = self
-            .optimiser
-            .rebalance(&scores, &self.history, &previous_weights)
-            .map_err(to_py_err)?;
-        let target_weights = match self
+        let should_rebalance = self.ready_bars % self.rebalance_every == 0;
+        self.ready_bars += 1;
+
+        let target_weights = if should_rebalance {
+            let scores = match &ext_vec {
+                Some(ext) if self.blender.is_empty() => ext.clone(),
+                Some(ext) => self
+                    .blender
+                    .score(&self.history)
+                    .into_iter()
+                    .zip(ext)
+                    .map(|(a, &b)| a + b)
+                    .collect(),
+                None => self.blender.score(&self.history),
+            };
+            let previous_weights = self.portfolio.current_weights();
+            let ctx = RebalanceContext {
+                tc_bps: tc_vec.as_deref(),
+                neutral_exposures: beta_storage.as_ref().map(|rows| rows.as_slice()),
+                neutral_groups: self.neutral_groups.as_deref(),
+                target_bar_vol: self.target_bar_vol,
+            };
+            let proposed = self
+                .optimiser
+                .rebalance_with_context(&scores, &self.history, &previous_weights, &ctx)
+                .map_err(to_py_err)?;
+            match self
+                .risk_guard
+                .evaluate(&proposed, &self.portfolio)
+                .map_err(to_py_err)?
+            {
+                RiskDecision::Approved(weights) => weights,
+                RiskDecision::Flatten { .. } => {
+                    self.flatten_events += 1;
+                    vec![0.0; self.portfolio.asset_count()]
+                }
+            }
+        } else if let Some(RiskDecision::Flatten { .. }) = self
             .risk_guard
-            .evaluate(&proposed, &self.portfolio)
+            .check_drawdown(&self.portfolio)
             .map_err(to_py_err)?
         {
-            RiskDecision::Approved(weights) => weights,
-            RiskDecision::Flatten { .. } => {
-                self.flatten_events += 1;
-                vec![0.0; self.portfolio.asset_count()]
-            }
+            self.flatten_events += 1;
+            vec![0.0; self.portfolio.asset_count()]
+        } else {
+            return Ok(Vec::new());
         };
         let orders = self
             .portfolio

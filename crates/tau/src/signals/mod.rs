@@ -12,6 +12,8 @@ pub trait AlphaSignal: Send + Sync {
 /// Combines multiple orthogonal signals into one winsorized composite z-score vector.
 pub struct SignalBlender {
     z_clip: f64,
+    cross_sectional: bool,
+    group_ids: Option<Vec<usize>>,
     signals: Vec<(f64, Box<dyn AlphaSignal>)>,
 }
 
@@ -24,6 +26,8 @@ impl SignalBlender {
         }
         Ok(Self {
             z_clip,
+            cross_sectional: true,
+            group_ids: None,
             signals: Vec::new(),
         })
     }
@@ -31,6 +35,25 @@ impl SignalBlender {
     pub fn add_signal(mut self, weight: f64, signal: impl AlphaSignal + 'static) -> Self {
         self.signals.push((weight, Box::new(signal)));
         self
+    }
+
+    /// Toggles cross-sectional z-scoring (`true`, default) vs raw winsorized time-series scoring (`false`).
+    pub fn with_cross_sectional(mut self, enabled: bool) -> Self {
+        self.cross_sectional = enabled;
+        self
+    }
+
+    /// Assigns each asset to a group (e.g., sector or asset class) for within-group z-scoring.
+    pub fn with_groups(mut self, group_ids: Vec<usize>) -> Result<Self, TauError> {
+        if group_ids.is_empty() {
+            return Err(TauError::InvalidConfig("group_ids cannot be empty".into()));
+        }
+        self.group_ids = Some(group_ids);
+        Ok(self)
+    }
+
+    pub fn group_ids(&self) -> Option<&[usize]> {
+        self.group_ids.as_deref()
     }
 
     pub fn len(&self) -> usize {
@@ -49,6 +72,21 @@ impl SignalBlender {
             .unwrap_or(2)
     }
 
+    fn normalize(&self, raw: &[f64]) -> Vec<f64> {
+        if !self.cross_sectional {
+            return raw
+                .iter()
+                .map(|&x| x.clamp(-self.z_clip, self.z_clip))
+                .collect();
+        }
+        if let Some(groups) = &self.group_ids {
+            if groups.len() == raw.len() {
+                return group_zscore(raw, groups, self.z_clip);
+            }
+        }
+        cross_sectional_zscore(raw, self.z_clip)
+    }
+
     pub fn score(&self, history: &PriceHistory) -> Vec<f64> {
         let n_assets = history.asset_count();
         if self.signals.is_empty() {
@@ -57,12 +95,12 @@ impl SignalBlender {
 
         let mut combined = vec![0.0; n_assets];
         for (weight, signal) in &self.signals {
-            let z = cross_sectional_zscore(&signal.score(history), self.z_clip);
+            let z = self.normalize(&signal.score(history));
             for i in 0..n_assets {
                 combined[i] += weight * z[i];
             }
         }
-        cross_sectional_zscore(&combined, self.z_clip)
+        self.normalize(&combined)
     }
 }
 
@@ -80,6 +118,37 @@ pub fn cross_sectional_zscore(raw: &[f64], clip: f64) -> Vec<f64> {
     raw.iter()
         .map(|&x| ((x - mean) / std).clamp(-clip, clip))
         .collect()
+}
+
+/// Computes winsorized z-scores independently within each group ID.
+/// Groups with fewer than 2 assets receive score `0.0`.
+pub fn group_zscore(raw: &[f64], groups: &[usize], clip: f64) -> Vec<f64> {
+    if raw.len() != groups.len() {
+        return vec![0.0; raw.len()];
+    }
+    let mut out = vec![0.0; raw.len()];
+    let mut seen = Vec::<usize>::new();
+    for &g in groups {
+        if !seen.contains(&g) {
+            seen.push(g);
+        }
+    }
+    for g in seen {
+        let idxs: Vec<usize> = groups
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &gid)| if gid == g { Some(i) } else { None })
+            .collect();
+        if idxs.len() < 2 {
+            continue;
+        }
+        let vals: Vec<f64> = idxs.iter().map(|&i| raw[i]).collect();
+        let zs = cross_sectional_zscore(&vals, clip);
+        for (idx, z) in idxs.into_iter().zip(zs) {
+            out[idx] = z;
+        }
+    }
+    out
 }
 
 /// Signal 1: Short-horizon cross-sectional mean reversion.
@@ -204,6 +273,111 @@ impl AlphaSignal for MediumTermDrift {
                     return 0.0;
                 }
                 (s[n - 1] / s[n - 1 - self.lookback]).ln()
+            })
+            .collect()
+    }
+}
+
+/// Signal 4: Skip-period cross-sectional momentum (e.g., 12-1 or 6-1 months),
+/// avoiding short-term reversal contamination in the most recent `skip` bars.
+pub struct SkipMonthMomentum {
+    lookback: usize,
+    skip: usize,
+}
+
+impl SkipMonthMomentum {
+    pub fn new(lookback: usize, skip: usize) -> Result<Self, TauError> {
+        if skip == 0 {
+            return Err(TauError::InvalidConfig("skip must be at least 1".into()));
+        }
+        if lookback <= skip {
+            return Err(TauError::InvalidConfig(
+                "lookback must be greater than skip".into(),
+            ));
+        }
+        Ok(Self { lookback, skip })
+    }
+}
+
+impl AlphaSignal for SkipMonthMomentum {
+    fn name(&self) -> &str {
+        "skip_month_momentum"
+    }
+
+    fn min_bars(&self) -> usize {
+        self.lookback + 1
+    }
+
+    fn score(&self, history: &PriceHistory) -> Vec<f64> {
+        history
+            .series()
+            .iter()
+            .map(|s| {
+                let n = s.len();
+                if n <= self.lookback {
+                    return 0.0;
+                }
+                (s[n - 1 - self.skip] / s[n - 1 - self.lookback]).ln()
+            })
+            .collect()
+    }
+}
+
+/// Signal 5: Volatility-scaled (risk-adjusted) momentum over `[t - lookback, t - skip]`,
+/// preventing high-beta assets from dominating cross-sectional rankings.
+pub struct VolScaledMomentum {
+    lookback: usize,
+    skip: usize,
+}
+
+impl VolScaledMomentum {
+    pub fn new(lookback: usize, skip: usize) -> Result<Self, TauError> {
+        if lookback < skip + 2 {
+            return Err(TauError::InvalidConfig(
+                "lookback must exceed skip by at least 2 bars".into(),
+            ));
+        }
+        Ok(Self { lookback, skip })
+    }
+}
+
+impl AlphaSignal for VolScaledMomentum {
+    fn name(&self) -> &str {
+        "vol_scaled_momentum"
+    }
+
+    fn min_bars(&self) -> usize {
+        self.lookback + 1
+    }
+
+    fn score(&self, history: &PriceHistory) -> Vec<f64> {
+        let count = self.lookback - self.skip;
+        history
+            .series()
+            .iter()
+            .map(|s| {
+                let n = s.len();
+                if n <= self.lookback {
+                    return 0.0;
+                }
+                let start = n - self.lookback;
+                let end = n - self.skip;
+                let mut sum = 0.0;
+                let mut rets = Vec::with_capacity(count);
+                for i in start..end {
+                    let r = (s[i] / s[i - 1]).ln();
+                    sum += r;
+                    rets.push(r);
+                }
+                let mean = sum / count as f64;
+                let var =
+                    rets.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (count as f64 - 1.0);
+                let std = var.sqrt();
+                if std < 1e-12 {
+                    0.0
+                } else {
+                    (mean / std) * (count as f64).sqrt()
+                }
             })
             .collect()
     }

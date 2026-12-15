@@ -43,6 +43,24 @@ impl RiskGuard {
         Ok(Self { limits, mode })
     }
 
+    pub fn check_drawdown(
+        &self,
+        portfolio: &PortfolioState,
+    ) -> Result<Option<RiskDecision>, TauError> {
+        let dd = portfolio.current_drawdown();
+        if dd >= self.limits.max_drawdown {
+            let reason = format!(
+                "drawdown {:.4} breached limit {:.4}",
+                dd, self.limits.max_drawdown
+            );
+            return match self.mode {
+                KillSwitchMode::Flatten => Ok(Some(RiskDecision::Flatten { reason })),
+                KillSwitchMode::Halt => Err(TauError::RiskBreach(reason)),
+            };
+        }
+        Ok(None)
+    }
+
     pub fn evaluate(
         &self,
         proposed_weights: &[f64],
@@ -55,16 +73,8 @@ impl RiskGuard {
             });
         }
 
-        let dd = portfolio.current_drawdown();
-        if dd >= self.limits.max_drawdown {
-            let reason = format!(
-                "drawdown {:.4} breached limit {:.4}",
-                dd, self.limits.max_drawdown
-            );
-            return match self.mode {
-                KillSwitchMode::Flatten => Ok(RiskDecision::Flatten { reason }),
-                KillSwitchMode::Halt => Err(TauError::RiskBreach(reason)),
-            };
+        if let Some(decision) = self.check_drawdown(portfolio)? {
+            return Ok(decision);
         }
 
         let mut gross = 0.0;
