@@ -69,4 +69,4 @@ prices = frame.select("asset_a", "asset_b", "asset_c").to_numpy()
 result = tau.run_backtest(symbols, timestamps, prices, signals, optimiser, risk)
 ```
 
-See [`examples/backtest.py`](examples/backtest.py) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.
+See [`examples/backtest.ipynb`](examples/backtest.ipynb) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.

@@ -112,4 +112,4 @@ for bar in range(50):
 print(f"Live NAV: {session.nav:.2f}, flattens: {session.flatten_events}")
 ```
 
-See [`crates/tau-py/README.md`](crates/tau-py/README.md) and [`crates/tau-py/examples/backtest.py`](crates/tau-py/examples/backtest.py) for optional research extras (`polars`, `matplotlib`), transaction-cost sweeps, and plotting workflows.
+See [`crates/tau-py/README.md`](crates/tau-py/README.md) and [`crates/tau-py/examples/backtest.ipynb`](crates/tau-py/examples/backtest.ipynb) for optional research extras (`polars`, `matplotlib`), transaction-cost sweeps, and plotting workflows.
