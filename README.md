@@ -13,6 +13,20 @@
 
 Tau is a Rust portfolio engine with a Python interface for causal multi-asset backtests and live strategy sessions. Configure a strategy once, run it on historical bars, and inspect the same signals, portfolio constraints, and risk controls one bar at a time.
 
+## Portfolio objective
+
+At each rebalance, tau chooses target weights by balancing forecast return against portfolio risk and the cost of changing the current positions:
+
+```math
+\mathbf{w}_t^* = \underset{\mathbf{w}}{\operatorname{argmin}}\;\left[
+\frac{\gamma}{2}\mathbf{w}^{\mathsf T}\Sigma_t\mathbf{w}
+- \boldsymbol{\alpha}_t^{\mathsf T}\mathbf{w}
++ \sum_i c_{i,t}\left|w_i-w_{i,t-1}\right|
+\right]
+```
+
+subject to dollar neutrality (`sum(w) = 0`), a gross leverage cap (`sum(abs(w)) <= max_gross_leverage`), and per-asset weight bounds. Optional group and factor exposure constraints can also be applied. Here `alpha[i] = expected_ic * volatility[i] * z_score[i]`, `Sigma` is the selected risk model's return covariance (diagonal, shrunk, or factor), `gamma` is risk aversion, and `c[i]` is the transaction cost in return units. The L1 turnover term preserves no-trade regions around the previous weights.
+
 ## Quick start
 
 Build and install the local Python and Rust package:

@@ -8,8 +8,8 @@ import pytest
 import tau
 
 
-EXAMPLES_PATH = Path(__file__).resolve().parents[3] / "notebooks"
-sys.path.insert(0, str(EXAMPLES_PATH))
+COOKBOOK_PATH = Path(__file__).resolve().parents[3] / "cookbook"
+sys.path.insert(0, str(COOKBOOK_PATH))
 
 
 @pytest.fixture
