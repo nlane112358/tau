@@ -2,8 +2,6 @@
   <img src="assets/tau-banner.jpeg" alt="Tau logo with quantitative trading charts" width="100%" />
 </p>
 
-# tau
-
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-2024%20%7C%201.85%2B-000000?logo=rust&logoColor=white" alt="Rust 2024 | 1.85+" />
   <img src="https://img.shields.io/badge/Python-%3E%3D3.9%20%7C%20abi3-3776AB?logo=python&logoColor=white" alt="Python >=3.9 | abi3" />
