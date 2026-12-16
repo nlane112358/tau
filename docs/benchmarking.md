@@ -15,6 +15,16 @@ cargo test -p tau-bench
 cargo build --release -p tau-bench
 ```
 
+## Results table
+
+The Markdown tables in [`benchmarks/results/README.md`](../benchmarks/results/README.md)
+are generated from the JSON reports in that directory. Regenerate them after
+adding or updating a report:
+
+```sh
+python3 benchmarks/render_results.py
+```
+
 ## Baseline and regression
 
 ```sh
