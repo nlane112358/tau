@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Dict, NamedTuple, Optional, Sequence, Union
 
 import numpy as np
 
@@ -47,7 +47,7 @@ class MarketData:
     symbols: Sequence[str]
     timestamps: Any
     prices: Any
-    external_scores: Any | None = None
+    external_scores: Optional[Any] = None
 
     def __post_init__(self) -> None:
         prices = np.asarray(self.prices, dtype=np.float64)
@@ -84,8 +84,8 @@ class MarketData:
         cls,
         frame: Any,
         *,
-        timestamp_column: str | None = None,
-        external_scores: Any | None = None,
+        timestamp_column: Optional[str] = None,
+        external_scores: Optional[Any] = None,
     ) -> MarketData:
         """Build market data directly from Pandas or Polars price frames."""
         columns = list(frame.columns)
@@ -127,7 +127,8 @@ def _timestamps_from_column(frame: Any, name: str) -> np.ndarray:
         try:
             import polars as pl
 
-            if column.dtype.is_temporal():
+            dtype_name = str(column.dtype)
+            if dtype_name == "Date" or dtype_name.startswith("Datetime"):
                 column = column.cast(pl.Datetime("ns"))
                 values = column.cast(pl.Int64).to_numpy()
             else:
@@ -173,8 +174,7 @@ class BacktestResult:
         return pd.DataFrame(self.weights(), index=index, columns=self.symbols)
 
 
-@dataclass(frozen=True)
-class SVIFitResult:
+class SVIFitResult(NamedTuple):
     a: float
     b: float
     rho: float
@@ -183,7 +183,7 @@ class SVIFitResult:
     rmse_vol: float
     butterfly_arb_free: bool
 
-    def as_dict(self) -> dict[str, float | bool]:
+    def as_dict(self) -> Dict[str, Union[float, bool]]:
         return {
             "a": self.a,
             "b": self.b,
@@ -196,12 +196,12 @@ class SVIFitResult:
 
 
 def run_backtest(
-    data: MarketData | Any,
+    data: Any,
     strategy: StrategyConfig,
-    execution: ExecutionConfig | None = None,
-    constraints: PortfolioConstraints | None = None,
+    execution: Optional[ExecutionConfig] = None,
+    constraints: Optional[PortfolioConstraints] = None,
     *,
-    timestamp_column: str | None = None,
+    timestamp_column: Optional[str] = None,
 ) -> BacktestResult:
     """Run on a ``MarketData`` object or a Pandas/Polars price frame."""
     if not isinstance(data, MarketData) and not isinstance(data, _core.MarketData):
@@ -219,9 +219,9 @@ def run_backtest_arrays(*args: Any, **kwargs: Any) -> BacktestResult:
 def fit_svi(
     strikes: Any,
     ivs: Any,
-    weights: Any | None = None,
-    forward: float | None = None,
-    t_years: float | None = None,
+    weights: Optional[Any] = None,
+    forward: Optional[float] = None,
+    t_years: Optional[float] = None,
 ) -> SVIFitResult:
     """Fit an SVI smile and return named parameters instead of a positional tuple."""
     if forward is None or t_years is None:

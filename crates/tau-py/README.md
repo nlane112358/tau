@@ -1,6 +1,6 @@
 # tau
 
-`tau` is a Python wheel backed by the tau Rust engine. `MarketData` groups symbols, int64 timestamps, float64 prices shaped `(bars, assets)`, and optional external scores. `StrategyConfig`, `ExecutionConfig`, and `PortfolioConstraints` keep strategy choices, simulation settings, and portfolio rules together. Pandas and Polars frames work after calling `.to_numpy()`. Bulk backtests release the GIL while the engine processes bars. `LiveSession` uses the same Rust `TradingSession` as the backtest engine.
+`tau` is a mixed Python and Rust package: the fast extension lives at `tau._core`, while `tau` provides frame conversion, labelled results, and named SVI parameters. Pass a Pandas price frame with a datetime index directly to `run_backtest`; Polars frames can use a timestamp column. Python-only ideas can be edited and tried without rebuilding Rust after the development install. Backtest calculations still run in Rust and release the GIL while processing bars. `LiveSession` uses the same Rust `TradingSession` as the backtest engine.
 
 ## Install for development
 
@@ -13,11 +13,13 @@ maturin develop --manifest-path crates/tau-py/Cargo.toml --generate-stubs
 
 The Rust core can be checked independently with `cargo test -p tau`.
 
-Install the optional Polars and Matplotlib dependencies when needed:
+Install the optional Pandas, Polars, and Matplotlib research dependencies when needed:
 
 ```sh
 python -m pip install './crates/tau-py[research]'
 ```
+
+For Pandas alone, use `python -m pip install './crates/tau-py[pandas]'`.
 
 ## Run a backtest
 
@@ -69,10 +71,20 @@ Feature matrices are aligned to the input bars and assets. Momentum and realised
 Polars input works directly:
 
 ```python
-prices = frame.select("asset_a", "asset_b", "asset_c").to_numpy()
-data = tau.MarketData(symbols, timestamps, prices)
-strategy = tau.StrategyConfig(signals, optimiser, risk)
-result = tau.run_backtest(data, strategy)
+result = tau.run_backtest(
+    frame,
+    strategy,
+    timestamp_column="timestamp",
+)
 ```
 
-See [`examples/backtest.ipynb`](examples/backtest.ipynb) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.
+For Pandas, pass a price `DataFrame` with a `DatetimeIndex` straight to `run_backtest`. The wrapper converts its index and values to the contiguous arrays expected by Rust. `tau.MarketData.from_frame(frame, external_scores=...)` is available when you want to keep the input data explicit. Result objects expose `.to_frame()` and `.weights_frame()` for timestamp and symbol labelled views.
+
+SVI fitting returns named fields rather than a positional tuple:
+
+```python
+fit = tau.fit_svi(strikes, implied_vols, forward=forward, t_years=expiry_years)
+print(fit.rho, fit.rmse_vol, fit.butterfly_arb_free)
+```
+
+See [`backtest.ipynb`](../../notebooks/backtest.ipynb) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.

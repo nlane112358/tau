@@ -1,10 +1,19 @@
 # tau
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-2024%20%7C%201.85%2B-000000?logo=rust&logoColor=white" alt="Rust 2024 | 1.85+" />
+  <img src="https://img.shields.io/badge/Python-%3E%3D3.9%20%7C%20abi3-3776AB?logo=python&logoColor=white" alt="Python >=3.9 | abi3" />
+  <img src="https://img.shields.io/badge/Core-Zero%20Deps%20%7C%20Causal-16a34a" alt="Core: Zero Deps | Causal" />
+  <a href="https://github.com/nlane112358/tau/actions/workflows/ci.yml"><img src="https://github.com/nlane112358/tau/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+</p>
+
+**Deterministic, Strictly Causal Quantitative Trading Core, L1 Dollar-Neutral Optimiser, and Python / PyO3 Research & Live SDK — Zero Runtime Dependencies in Core.**
+
 Tau is a Rust portfolio engine with a Python interface for causal multi-asset backtests and live strategy sessions. Configure a strategy once, run it on historical bars, and inspect the same signals, portfolio constraints, and risk controls one bar at a time.
 
 ## Quick start
 
-Build and install the local Python extension:
+Build and install the local Python and Rust package:
 
 ```sh
 python -m venv .venv
@@ -56,20 +65,29 @@ Sharpe: … | Max drawdown: …%
 
 The result includes timestamp and symbol metadata, portfolio curves, weights, and a snapshot of the configuration used. The earlier array-based call remains available as `tau.run_backtest_arrays(...)`.
 
+For research data in Pandas, pass a price frame with a `DatetimeIndex` directly; tau handles the timestamp and array conversion. `MarketData.from_frame(...)` is also available when you want to attach external scores. `BacktestResult.to_frame()` and `.weights_frame()` return labelled Pandas views. The Rust extension is available as `tau._core`, while the top-level `tau` package wraps low-level inputs and outputs. After the initial `maturin develop`, edits to Python wrappers take effect without rebuilding Rust.
+
+SVI fitting returns a named result object:
+
+```python
+fit = tau.fit_svi(strikes, implied_vols, forward=forward, t_years=expiry_years)
+print(fit.rho, fit.rmse_vol, fit.butterfly_arb_free)
+```
+
 ## Research workflow
 
 The notebooks are organized around the task:
 
-- [`examples/backtest.ipynb`](crates/tau-py/examples/backtest.ipynb) presents a concise strategy comparison, performance table, aligned portfolio and drawdown charts, exposure, and turnover.
-- [`examples/survivorship_audit.ipynb`](crates/tau-py/examples/survivorship_audit.ipynb) examines historical S&P 500 membership and data coverage.
-- [`examples/paper_trading.ipynb`](crates/tau-py/examples/paper_trading.ipynb) walks through a live session and a replaceable broker adapter.
+- [`backtest.ipynb`](notebooks/backtest.ipynb) presents a concise strategy comparison, performance table, aligned portfolio and drawdown charts, exposure, and turnover.
+- [`survivorship_audit.ipynb`](notebooks/survivorship_audit.ipynb) examines historical S&P 500 membership and data coverage.
+- [`paper_trading.ipynb`](notebooks/paper_trading.ipynb) walks through a live session and a replaceable broker adapter.
 
 The reusable data, factor, and reporting code for the research notebook lives in [`examples/research`](crates/tau-py/examples/research/).
 
 ## Architecture
 
 1. **Rust core (`crates/tau`)** contains market and portfolio accounting, alpha signals, volatility and covariance models, constrained optimisers, risk guards, option pricing and volatility-surface fitting, the shared `TradingSession`, and feed/broker interfaces. The core has no third-party runtime dependencies.
-2. **Python extension (`crates/tau-py`)** provides NumPy-backed data and results, grouped configuration objects, `run_backtest`, feature helpers, implied-volatility and SVI helpers, and `LiveSession` via PyO3. Bulk calculations release the GIL.
+2. **Python package (`crates/tau-py/python/tau`)** provides frame conversion, labelled result views, and named SVI results over the native `tau._core` PyO3 extension. Bulk calculations release the GIL.
 3. **Shared session logic** handles market updates, signal blending, optimisation, drawdown checks, and order generation for both the Rust `TradingEngine` and Python `LiveSession`. Execution adapters provide fills separately.
 
 The core Rust suite is run with `cargo test -p tau`. CI checks formatting, linting, workspace compilation, Rust integration coverage, wheel construction, and a Python smoke workflow.
