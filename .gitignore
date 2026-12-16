@@ -29,6 +29,9 @@ rustc-ice-*.txt
 /target
 .venv/
 
+# Captured live option-chain snapshots
+/lab/data/*.parquet
+
 # Python bytecode and cache directories
 __pycache__/
 *.py[cod]

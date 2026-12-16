@@ -36,6 +36,7 @@ CalendarArbitrageReport = _core.CalendarArbitrageReport
 check_calendar_arbitrage = _core.check_calendar_arbitrage
 DeltaHedgeResult = _core.DeltaHedgeResult
 simulate_delta_hedge = _core.simulate_delta_hedge
+GexProfile = _core.GexProfile
 __version__ = _core.__version__
 
 
@@ -291,6 +292,81 @@ def fit_svi(
     return _core.fit_svi(strike_array, iv_array, weight_array, forward, t_years)
 
 
+def implied_correlation(index_iv: float, weights: Any, constituent_ivs: Any) -> float:
+    """Return the index basket's equicorrelation proxy for a matched expiry."""
+    weights = np.ascontiguousarray(weights, dtype=np.float64).reshape(-1)
+    ivs = np.ascontiguousarray(constituent_ivs, dtype=np.float64).reshape(-1)
+    return _core.implied_correlation(index_iv, weights, ivs)
+
+
+def analyze_gex_profile(
+    spot: float,
+    strikes: Any,
+    t_years: Any,
+    ivs: Any,
+    dealer_contracts: Any,
+    is_calls: Any,
+    multipliers: Any = 100.0,
+    rate: float = 0.0,
+    div_yield: float = 0.0,
+) -> GexProfile:
+    """Estimate dealer GEX from signed dealer contracts and find nearby flips.
+
+    Positive ``dealer_contracts`` means dealers are long that option. Open
+    interest does not identify this sign; apply any sign convention explicitly.
+    Scalar expiry, IV, option kind, and multiplier values broadcast over strikes.
+    """
+    arrays = _gex_chain_arrays(
+        strikes, t_years, ivs, dealer_contracts, is_calls, multipliers
+    )
+    return _core.analyze_gex_profile(spot, *arrays, rate, div_yield)
+
+
+def net_dealer_gex_at_spot(
+    spot: float,
+    strikes: Any,
+    t_years: Any,
+    ivs: Any,
+    dealer_contracts: Any,
+    is_calls: Any,
+    multipliers: Any = 100.0,
+    rate: float = 0.0,
+    div_yield: float = 0.0,
+) -> float:
+    """Estimate signed dealer dollar gamma exposure per 1% spot move."""
+    arrays = _gex_chain_arrays(
+        strikes, t_years, ivs, dealer_contracts, is_calls, multipliers
+    )
+    return _core.net_dealer_gex_at_spot(spot, *arrays, rate, div_yield)
+
+
+def _gex_chain_arrays(
+    strikes: Any,
+    t_years: Any,
+    ivs: Any,
+    dealer_contracts: Any,
+    is_calls: Any,
+    multipliers: Any,
+) -> tuple[np.ndarray, ...]:
+    strikes = np.ascontiguousarray(strikes, dtype=np.float64).reshape(-1)
+    n = len(strikes)
+
+    def chain_array(values: Any, dtype: Any) -> np.ndarray:
+        array = np.asarray(values, dtype=dtype)
+        if array.ndim == 0:
+            array = np.full(n, array.item(), dtype=dtype)
+        return np.ascontiguousarray(array, dtype=dtype).reshape(-1)
+
+    return (
+        strikes,
+        chain_array(t_years, np.float64),
+        chain_array(ivs, np.float64),
+        chain_array(dealer_contracts, np.float64),
+        chain_array(is_calls, np.bool_),
+        chain_array(multipliers, np.float64),
+    )
+
+
 __all__ = [
     "BacktestResult",
     "CalendarArbitrageReport",
@@ -298,6 +374,7 @@ __all__ = [
     "ExecutionConfig",
     "Greeks",
     "GreeksChain",
+    "GexProfile",
     "KillSwitchMode",
     "LiveSession",
     "MarketData",
@@ -318,8 +395,11 @@ __all__ = [
     "calc_greeks_chain",
     "bs_greeks",
     "black_scholes",
+    "analyze_gex_profile",
     "check_calendar_arbitrage",
     "fit_svi",
+    "implied_correlation",
+    "net_dealer_gex_at_spot",
     "price_features",
     "run_backtest",
     "run_backtest_arrays",

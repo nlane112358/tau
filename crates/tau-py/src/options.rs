@@ -3,9 +3,11 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use tau_core::vol::{
-    DeltaHedgeConfig, DeltaHedgeResult, Greeks, HedgePolicy, OptionKind, OptionPathStep,
-    SmileQuote, SviFitReport, SviSlice, black_scholes, fit_svi_slice, implied_vol as core_iv,
-    simulate_delta_hedge,
+    ChainContract, DeltaHedgeConfig, DeltaHedgeResult, GexProfile, Greeks, HedgePolicy, OptionKind,
+    OptionPathStep, SmileQuote, SviFitReport, SviSlice,
+    analyze_gex_profile as core_analyze_gex_profile, black_scholes, fit_svi_slice,
+    implied_correlation as core_implied_correlation, implied_vol as core_iv,
+    net_dealer_gex_at_spot as core_net_dealer_gex_at_spot, simulate_delta_hedge,
 };
 
 use crate::common::to_py_err;
@@ -663,6 +665,137 @@ fn option_kind(is_call: bool) -> OptionKind {
     } else {
         OptionKind::Put
     }
+}
+
+#[pyclass(get_all, name = "GexProfile")]
+pub(super) struct PyGexProfile {
+    net_gex_per_1pct: f64,
+    call_wall: Option<f64>,
+    put_wall: Option<f64>,
+    zero_gamma_flip: Option<f64>,
+}
+
+impl From<GexProfile> for PyGexProfile {
+    fn from(value: GexProfile) -> Self {
+        Self {
+            net_gex_per_1pct: value.net_gex_per_1pct,
+            call_wall: value.call_wall,
+            put_wall: value.put_wall,
+            zero_gamma_flip: value.zero_gamma_flip,
+        }
+    }
+}
+
+#[pyfunction(name = "implied_correlation")]
+pub(super) fn implied_correlation_py<'py>(
+    index_iv: f64,
+    weights: PyReadonlyArray1<'py, f64>,
+    constituent_ivs: PyReadonlyArray1<'py, f64>,
+) -> PyResult<f64> {
+    let weights = weights.as_array().iter().copied().collect::<Vec<_>>();
+    let ivs = constituent_ivs
+        .as_array()
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
+    core_implied_correlation(index_iv, &weights, &ivs).map_err(to_py_err)
+}
+
+#[pyfunction(name = "analyze_gex_profile")]
+#[pyo3(signature = (spot, strikes, t_years, ivs, dealer_contracts, is_calls, multipliers, rate=0.0, div_yield=0.0))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn analyze_gex_profile_py<'py>(
+    py: Python<'py>,
+    spot: f64,
+    strikes: PyReadonlyArray1<'py, f64>,
+    t_years: PyReadonlyArray1<'py, f64>,
+    ivs: PyReadonlyArray1<'py, f64>,
+    dealer_contracts: PyReadonlyArray1<'py, f64>,
+    is_calls: PyReadonlyArray1<'py, bool>,
+    multipliers: PyReadonlyArray1<'py, f64>,
+    rate: f64,
+    div_yield: f64,
+) -> PyResult<PyGexProfile> {
+    let chain = chain_contracts(
+        strikes,
+        t_years,
+        ivs,
+        dealer_contracts,
+        is_calls,
+        multipliers,
+    )?;
+    py.detach(move || core_analyze_gex_profile(&chain, spot, rate, div_yield))
+        .map(PyGexProfile::from)
+        .map_err(to_py_err)
+}
+
+#[pyfunction(name = "net_dealer_gex_at_spot")]
+#[pyo3(signature = (spot, strikes, t_years, ivs, dealer_contracts, is_calls, multipliers, rate=0.0, div_yield=0.0))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn net_dealer_gex_at_spot_py<'py>(
+    py: Python<'py>,
+    spot: f64,
+    strikes: PyReadonlyArray1<'py, f64>,
+    t_years: PyReadonlyArray1<'py, f64>,
+    ivs: PyReadonlyArray1<'py, f64>,
+    dealer_contracts: PyReadonlyArray1<'py, f64>,
+    is_calls: PyReadonlyArray1<'py, bool>,
+    multipliers: PyReadonlyArray1<'py, f64>,
+    rate: f64,
+    div_yield: f64,
+) -> PyResult<f64> {
+    let chain = chain_contracts(
+        strikes,
+        t_years,
+        ivs,
+        dealer_contracts,
+        is_calls,
+        multipliers,
+    )?;
+    py.detach(move || core_net_dealer_gex_at_spot(&chain, spot, rate, div_yield))
+        .map_err(to_py_err)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chain_contracts<'py>(
+    strikes: PyReadonlyArray1<'py, f64>,
+    t_years: PyReadonlyArray1<'py, f64>,
+    ivs: PyReadonlyArray1<'py, f64>,
+    dealer_contracts: PyReadonlyArray1<'py, f64>,
+    is_calls: PyReadonlyArray1<'py, bool>,
+    multipliers: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Vec<ChainContract>> {
+    let strikes = strikes.as_array();
+    let t_years = t_years.as_array();
+    let ivs = ivs.as_array();
+    let dealer_contracts = dealer_contracts.as_array();
+    let is_calls = is_calls.as_array();
+    let multipliers = multipliers.as_array();
+    let n = strikes.len();
+    if [
+        t_years.len(),
+        ivs.len(),
+        dealer_contracts.len(),
+        is_calls.len(),
+        multipliers.len(),
+    ]
+    .iter()
+    .any(|&len| len != n)
+    {
+        return Err(PyValueError::new_err(
+            "GEX chain arrays must have the same length",
+        ));
+    }
+    Ok((0..n)
+        .map(|i| ChainContract {
+            kind: option_kind(is_calls[i]),
+            strike: strikes[i],
+            t_years: t_years[i],
+            iv: ivs[i],
+            dealer_contracts: dealer_contracts[i],
+            multiplier: multipliers[i],
+        })
+        .collect::<Vec<_>>())
 }
 
 fn validate_chain_lengths(lengths: &[usize]) -> PyResult<()> {

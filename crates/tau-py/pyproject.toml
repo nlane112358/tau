@@ -19,6 +19,7 @@ research = [
     "matplotlib>=3.8",
     "yfinance>=0.2",
     "lxml>=5.0",
+    "pyarrow>=15.0",
 ]
 test = ["pytest>=8.0"]
 

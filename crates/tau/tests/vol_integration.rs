@@ -199,3 +199,109 @@ fn delta_hedge_captures_realized_vs_implied_vol_spread() {
     assert!(band_cost.rehedge_count < every_step_cost.rehedge_count);
     assert!(band_cost.total_hedge_costs < every_step_cost.total_hedge_costs);
 }
+
+#[test]
+fn implied_correlation_recovers_equicorrelation_and_checks_basket() {
+    let weights = [0.4, 0.35, 0.25];
+    let ivs = [0.2, 0.3, 0.4];
+    let diag: f64 = weights
+        .iter()
+        .zip(ivs)
+        .map(|(w, iv)| (w * iv) * (w * iv))
+        .sum();
+    let sum: f64 = weights.iter().zip(ivs).map(|(w, iv)| w * iv).sum();
+    let expected = 0.37;
+    let index_iv = (diag + expected * (sum * sum - diag)).sqrt();
+    let rho = implied_correlation(index_iv, &weights, &ivs).unwrap();
+    assert!((rho - expected).abs() < 1e-12);
+
+    assert!(implied_correlation(index_iv, &[0.4, 0.35], &ivs).is_err());
+    assert!(implied_correlation(index_iv, &[0.4, 0.3, 0.2], &ivs).is_err());
+    assert!(implied_correlation(f64::NAN, &weights, &ivs).is_err());
+    assert!(implied_correlation(index_iv, &[1.0, 0.0, 0.0], &ivs).is_err());
+}
+
+#[test]
+fn gex_uses_signed_dealer_positions_and_aggregates_walls_by_strike() {
+    let make = |kind, strike, dealer_contracts| ChainContract {
+        kind,
+        strike,
+        t_years: 30.0 / 365.0,
+        iv: 0.2,
+        dealer_contracts,
+        multiplier: 100.0,
+    };
+    let chain = [
+        make(OptionKind::Call, 100.0, 100.0),
+        make(OptionKind::Call, 100.0, 100.0),
+        make(OptionKind::Call, 110.0, 150.0),
+        make(OptionKind::Put, 95.0, -80.0),
+    ];
+    let spot = 100.0;
+    let profile = analyze_gex_profile(&chain, spot, 0.0, 0.0).unwrap();
+    assert_eq!(profile.call_wall, Some(100.0));
+    assert_eq!(profile.put_wall, Some(95.0));
+    let expected: f64 = chain
+        .iter()
+        .map(|c| {
+            black_scholes(spot, c.strike, c.t_years, 0.0, 0.0, c.iv, c.kind)
+                .unwrap()
+                .gamma
+                * spot
+                * spot
+                * 0.01
+                * c.dealer_contracts
+                * c.multiplier
+        })
+        .sum();
+    assert!((profile.net_gex_per_1pct - expected).abs() < 1e-7);
+    assert!(net_dealer_gex_at_spot(&chain, spot, 0.0, 0.0).unwrap() > 0.0);
+
+    let short_chain = [make(OptionKind::Call, 100.0, -1.0)];
+    assert!(net_dealer_gex_at_spot(&short_chain, spot, 0.0, 0.0).unwrap() < 0.0);
+    assert_eq!(
+        analyze_gex_profile(&short_chain, spot, 0.0, 0.0)
+            .unwrap()
+            .put_wall,
+        None
+    );
+    assert!(
+        analyze_gex_profile(&[], spot, 0.0, 0.0)
+            .unwrap()
+            .zero_gamma_flip
+            .is_none()
+    );
+    assert!(
+        analyze_gex_profile(&[make(OptionKind::Put, 100.0, f64::NAN)], spot, 0.0, 0.0).is_err()
+    );
+}
+
+#[test]
+fn gex_flip_is_an_actual_crossing() {
+    let chain = [
+        ChainContract {
+            kind: OptionKind::Call,
+            strike: 94.0,
+            t_years: 30.0 / 365.0,
+            iv: 0.2,
+            dealer_contracts: 100.0,
+            multiplier: 100.0,
+        },
+        ChainContract {
+            kind: OptionKind::Put,
+            strike: 106.0,
+            t_years: 30.0 / 365.0,
+            iv: 0.2,
+            dealer_contracts: -100.0,
+            multiplier: 100.0,
+        },
+    ];
+    let root = analyze_gex_profile(&chain, 100.0, 0.0, 0.0)
+        .unwrap()
+        .zero_gamma_flip
+        .expect("expected a gamma crossing near spot");
+    assert!((90.0..110.0).contains(&root));
+    let below = net_dealer_gex_at_spot(&chain, root - 0.01, 0.0, 0.0).unwrap();
+    let above = net_dealer_gex_at_spot(&chain, root + 0.01, 0.0, 0.0).unwrap();
+    assert!(below * above < 0.0);
+}
