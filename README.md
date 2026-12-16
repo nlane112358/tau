@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/tau-banner.jpeg" alt="Tau logo with a colorful geometric pattern" width="100%" />
+  <img src="assets/tau-banner.jpeg" alt="Tau logo with a glowing blue and violet data mesh" width="100%" />
 </p>
 
 <p align="center">
