@@ -1,8 +1,21 @@
 [workspace]
-members = ["crates/tau", "crates/tau-py"]
+members = [
+    "crates/tau",
+    "crates/tau-py",
+    "crates/tau-data",
+    "crates/tau-databento",
+    "crates/tau-ingest",
+    "crates/tau-bench",
+]
+default-members = ["crates/tau", "crates/tau-py"]
 resolver = "2"
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = false

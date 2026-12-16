@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Intentionally lag two completed UTC days to allow historical publication.
+# A seven-day rolling lookback repairs short outages; older gaps need manual backfill.
+: "${TAU_HISTORY_MAX_COST_USD:?Set a per-invocation quote budget explicitly}"
+exec /usr/local/bin/tau-backfill --config /etc/tau/databento.toml \
+  --start "$(date -u -d '9 days ago' +%F)" \
+  --end "$(date -u -d '2 days ago' +%F)" \
+  --download --max-cost-usd "$TAU_HISTORY_MAX_COST_USD"

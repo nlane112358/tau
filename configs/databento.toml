@@ -1,0 +1,13 @@
+# Example. Change archive to /var/lib/tau/archive for systemd.
+archive = "/var/lib/tau/archive"
+
+[feed]
+dataset = "GLBX.MDP3"
+schema = "mbp-1"
+stype = "continuous"
+symbols = ["ES.v.0", "NQ.v.0", "GC.v.0", "CL.v.0"]
+
+[live]
+segment_seconds = 900
+overlap_seconds = 60
+initial_replay_seconds = 300
