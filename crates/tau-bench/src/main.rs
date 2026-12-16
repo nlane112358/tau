@@ -1,11 +1,10 @@
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, ValueEnum};
-use dbn::decode::AsyncDbnDecoder;
+use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     hint::black_box,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tau::{
@@ -13,18 +12,9 @@ use tau::{
     vol::{OptionKind, black_scholes},
 };
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
-enum Suite {
-    Core,
-    Archive,
-    All,
-}
-
 #[derive(Parser)]
 #[command(about = "Offline Tau performance benchmarks (no API calls)")]
 struct Args {
-    #[arg(long, value_enum, default_value = "core")]
-    suite: Suite,
     #[arg(long, default_value_t = 64)]
     assets: usize,
     #[arg(long, default_value_t = 128)]
@@ -35,9 +25,6 @@ struct Args {
     warmup: usize,
     #[arg(long, default_value_t = 1)]
     threads: usize,
-    /// Published historical partition directory (contains manifest.json).
-    #[arg(long)]
-    partition: Option<PathBuf>,
     #[arg(long)]
     output: Option<PathBuf>,
     /// Previous JSON report from identical hardware and workload.
@@ -62,7 +49,6 @@ struct ContextInfo {
     warmup: usize,
     assets: usize,
     bars: usize,
-    archive_sha256: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -225,37 +211,6 @@ fn core(args: &Args) -> Result<Vec<Measurement>> {
     ])
 }
 
-fn archive(args: &Args, partition: &Path) -> Result<(String, Vec<Measurement>)> {
-    let manifest = tau_data::verify(partition)?;
-    ensure!(
-        manifest.source == "historical" && manifest.termination == "download-complete",
-        "only completed historical partitions accepted"
-    );
-    let path = partition.join("data.dbn.zst");
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(args.threads)
-        .enable_all()
-        .build()?;
-    let verification = measure(args, "archive_verify", "compressed_bytes", || {
-        let checked = tau_data::verify(partition)?;
-        ensure!(checked.sha256 == manifest.sha256, "partition changed");
-        Ok(checked.bytes)
-    })?;
-    let decode = measure(args, "dbn_decode", "records", || {
-        rt.block_on(async {
-            let mut decoder = AsyncDbnDecoder::from_zstd_file(&path).await?;
-            let mut records = 0_u64;
-            while let Some(record) = decoder.decode_record_ref().await? {
-                black_box(record);
-                records += 1;
-            }
-            ensure!(records == manifest.records, "record count mismatch");
-            Ok(records)
-        })
-    })?;
-    Ok((manifest.sha256, vec![verification, decode]))
-}
-
 fn cpu_model() -> Option<String> {
     fs::read_to_string("/proc/cpuinfo")
         .ok()?
@@ -316,10 +271,6 @@ fn main() -> Result<()> {
         args.max_regression_pct.is_finite() && args.max_regression_pct >= 0.0,
         "invalid regression threshold"
     );
-    ensure!(
-        !matches!(args.suite, Suite::Archive | Suite::All) || args.partition.is_some(),
-        "archive/all suite requires --partition"
-    );
     if args.samples < 100 {
         eprintln!("Warning: p99 is poorly estimated with fewer than 100 samples");
     }
@@ -329,19 +280,7 @@ fn main() -> Result<()> {
     rayon::ThreadPoolBuilder::new()
         .num_threads(args.threads)
         .build_global()?;
-    let mut measurements = Vec::new();
-    let mut archive_sha256 = None;
-    if matches!(args.suite, Suite::Core | Suite::All) {
-        measurements.extend(core(&args)?);
-    }
-    if matches!(args.suite, Suite::Archive | Suite::All) {
-        let (sha, results) = archive(
-            &args,
-            args.partition.as_deref().context("partition required")?,
-        )?;
-        archive_sha256 = Some(sha);
-        measurements.extend(results);
-    }
+    let measurements = core(&args)?;
     let report = Report {
         version: 1,
         unix_seconds: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
@@ -357,7 +296,6 @@ fn main() -> Result<()> {
             warmup: args.warmup,
             assets: args.assets,
             bars: args.bars,
-            archive_sha256,
         },
         measurements,
     };

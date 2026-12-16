@@ -2,9 +2,6 @@
 members = [
     "crates/tau",
     "crates/tau-py",
-    "crates/tau-data",
-    "crates/tau-databento",
-    "crates/tau-ingest",
     "crates/tau-bench",
 ]
 default-members = ["crates/tau", "crates/tau-py"]
