@@ -9,9 +9,24 @@ pub fn quote_greeks(frame: &Frame, quote: &Quote) -> Result<(f64, Greeks), TauEr
     let t = (i128::from(quote.contract.expiry_ns) - i128::from(frame.ts_ns)) as f64
         / (365.0 * 86_400.0 * 1e9);
     let c = quote.contract;
-    let iv = implied_vol(quote.mid(), frame.spot, c.strike, t, frame.rate,
-        frame.dividend_yield, c.kind)?;
-    let g = black_scholes(frame.spot, c.strike, t, frame.rate, frame.dividend_yield, iv, c.kind)?;
+    let iv = implied_vol(
+        quote.mid(),
+        frame.spot,
+        c.strike,
+        t,
+        frame.rate,
+        frame.dividend_yield,
+        c.kind,
+    )?;
+    let g = black_scholes(
+        frame.spot,
+        c.strike,
+        t,
+        frame.rate,
+        frame.dividend_yield,
+        iv,
+        c.kind,
+    )?;
     Ok((iv, g))
 }
 
@@ -29,11 +44,18 @@ pub struct Exposure {
 impl Portfolio {
     /// Returns an error rather than silently treating invalid or missing IVs as zero risk.
     pub fn exposure(&self, frame: &Frame) -> Result<Exposure, TauError> {
-        let mut e = Exposure { delta: self.hedge_units(), ..Exposure::default() };
+        let mut e = Exposure {
+            delta: self.hedge_units(),
+            ..Exposure::default()
+        };
         for (&id, &quantity) in self.positions() {
-            let q = frame.quotes.iter().find(|q| q.contract.id == id).ok_or_else(|| {
-                TauError::InvalidMarketData(format!("missing quote for position {id}"))
-            })?;
+            let q = frame
+                .quotes
+                .iter()
+                .find(|q| q.contract.id == id)
+                .ok_or_else(|| {
+                    TauError::InvalidMarketData(format!("missing quote for position {id}"))
+                })?;
             let (_, g) = quote_greeks(frame, q)?;
             let n = f64::from(quantity) * f64::from(q.contract.multiplier);
             e.delta += n * g.delta;
@@ -42,7 +64,10 @@ impl Portfolio {
             e.theta_per_day += n * g.theta_per_day;
             e.vanna += n * g.vanna;
         }
-        if [e.delta, e.gamma, e.vega, e.theta_per_day, e.vanna].iter().any(|x| !x.is_finite()) {
+        if [e.delta, e.gamma, e.vega, e.theta_per_day, e.vanna]
+            .iter()
+            .any(|x| !x.is_finite())
+        {
             return Err(TauError::InvalidMarketData("nonfinite exposure".into()));
         }
         Ok(e)
@@ -66,15 +91,28 @@ impl Portfolio {
         }
         let mut pnl = self.hedge_units() * (spot - frame.spot);
         for (&id, &quantity) in self.positions() {
-            let q = frame.quotes.iter().find(|q| q.contract.id == id).ok_or_else(|| {
-                TauError::InvalidMarketData(format!("missing quote for position {id}"))
-            })?;
+            let q = frame
+                .quotes
+                .iter()
+                .find(|q| q.contract.id == id)
+                .ok_or_else(|| {
+                    TauError::InvalidMarketData(format!("missing quote for position {id}"))
+                })?;
             let (iv, _) = quote_greeks(frame, q)?;
             let c = q.contract;
             let t = (i128::from(c.expiry_ns) - i128::from(frame.ts_ns)) as f64
                 / (365.0 * 86_400.0 * 1e9);
             let shifted = iv + scenario.vol_shift;
-            let price = black_scholes(spot, c.strike, t, frame.rate, frame.dividend_yield, shifted, c.kind)?.price;
+            let price = black_scholes(
+                spot,
+                c.strike,
+                t,
+                frame.rate,
+                frame.dividend_yield,
+                shifted,
+                c.kind,
+            )?
+            .price;
             pnl += f64::from(quantity) * f64::from(c.multiplier) * (price - q.mid());
         }
         if !pnl.is_finite() {

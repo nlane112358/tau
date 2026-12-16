@@ -4,10 +4,10 @@ mod analytics;
 mod forecast;
 mod session;
 
+use crate::vol::OptionKind;
 pub use analytics::{Exposure, Scenario, quote_greeks};
 pub use forecast::{EwmaVariance, ModelEdge, model_edge};
 pub use session::{Execution, Limits, OptionsSession, Portfolio, Report};
-use crate::vol::OptionKind;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

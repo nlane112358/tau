@@ -45,7 +45,9 @@ impl PricingSlice {
             .max(model.variance_floor)
             .sqrt();
         if !vol.is_finite() {
-            return Err(TauError::InvalidMarketData("nonfinite pricing variance".into()));
+            return Err(TauError::InvalidMarketData(
+                "nonfinite pricing variance".into(),
+            ));
         }
         let mean = model.jump_intensity * maturity;
         let mut components = Vec::new();
@@ -72,7 +74,9 @@ impl PricingSlice {
                 weight *= mean / f64::from(n + 1);
             }
             if (mass - 1.0).abs() > 1e-12 || (first_moment - 1.0).abs() > 1e-12 {
-                return Err(TauError::InvalidMarketData("Poisson pricing tail too large".into()));
+                return Err(TauError::InvalidMarketData(
+                    "Poisson pricing tail too large".into(),
+                ));
             }
             for (weight, factor) in &mut components {
                 *weight /= mass;
@@ -82,7 +86,13 @@ impl PricingSlice {
                 }
             }
         }
-        Ok(Self { spot, maturity, model, vol, components })
+        Ok(Self {
+            spot,
+            maturity,
+            model,
+            vol,
+            components,
+        })
     }
 
     /// Prices in underlying index points. Deep ITM legs use put-call parity.
@@ -99,7 +109,11 @@ impl PricingSlice {
         let s = self.spot * (-self.model.dividend_yield * self.maturity).exp();
         let k = strike * (-self.model.rate * self.maturity).exp();
         let parity = s - k;
-        let kind = if parity >= 0.0 { OptionKind::Put } else { OptionKind::Call };
+        let kind = if parity >= 0.0 {
+            OptionKind::Put
+        } else {
+            OptionKind::Call
+        };
         let mut otm = 0.0;
         for &(weight, component_spot) in &self.components {
             let g = black_scholes(
@@ -118,9 +132,15 @@ impl PricingSlice {
         }
         otm = otm.min(s.min(k));
         Ok(if parity >= 0.0 {
-            PricePair { call: otm + parity, put: otm }
+            PricePair {
+                call: otm + parity,
+                put: otm,
+            }
         } else {
-            PricePair { call: otm, put: otm - parity }
+            PricePair {
+                call: otm,
+                put: otm - parity,
+            }
         })
     }
 }

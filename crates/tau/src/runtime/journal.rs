@@ -1,7 +1,11 @@
 //! Optional streaming JSON Lines journal. No implicit restart or live recovery.
 use super::{Journal, Record};
 use crate::error::TauError;
-use std::{fs::{File, OpenOptions}, io::{BufRead, BufReader, BufWriter, Write}, path::Path};
+use std::{
+    fs::{File, OpenOptions},
+    io::{BufRead, BufReader, BufWriter, Write},
+    path::Path,
+};
 
 fn io_error(e: impl std::fmt::Display) -> TauError {
     TauError::FeedError(format!("event journal: {e}"))
@@ -15,8 +19,14 @@ impl FileJournal {
     /// Refuses to overwrite an existing journal. Flushes every record; optional
     /// explicit sync is available, but broker actions and disk are not atomic.
     pub fn create(path: impl AsRef<Path>) -> Result<Self, TauError> {
-        let file = OpenOptions::new().write(true).create_new(true).open(path).map_err(io_error)?;
-        Ok(Self { writer: BufWriter::new(file) })
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(io_error)?;
+        Ok(Self {
+            writer: BufWriter::new(file),
+        })
     }
 
     pub fn sync(&mut self) -> Result<(), TauError> {
@@ -41,8 +51,12 @@ pub fn read_records(path: impl AsRef<Path>) -> Result<Vec<Record>, TauError> {
     let mut expected = 1u64;
     for line in reader.lines() {
         let record: Record = serde_json::from_str(&line.map_err(io_error)?).map_err(io_error)?;
-        if record.sequence != expected { return Err(io_error("non-contiguous sequence")); }
-        expected = expected.checked_add(1).ok_or_else(|| io_error("sequence overflow"))?;
+        if record.sequence != expected {
+            return Err(io_error("non-contiguous sequence"));
+        }
+        expected = expected
+            .checked_add(1)
+            .ok_or_else(|| io_error("sequence overflow"))?;
         records.push(record);
     }
     Ok(records)

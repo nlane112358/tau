@@ -135,10 +135,22 @@ impl Default for MarketConfig {
             strikes_each_side: 10,
             contract_multiplier: 100,
             expiries: vec![
-                Expiry { listed_step: 0, expiry_step: 30 },
-                Expiry { listed_step: 0, expiry_step: 60 },
-                Expiry { listed_step: 0, expiry_step: 90 },
-                Expiry { listed_step: 30, expiry_step: 120 },
+                Expiry {
+                    listed_step: 0,
+                    expiry_step: 30,
+                },
+                Expiry {
+                    listed_step: 0,
+                    expiry_step: 60,
+                },
+                Expiry {
+                    listed_step: 0,
+                    expiry_step: 90,
+                },
+                Expiry {
+                    listed_step: 30,
+                    expiry_step: 120,
+                },
             ],
             regimes: vec![],
             shocks: vec![],
@@ -233,18 +245,28 @@ impl MarketConfig {
             last_expiry = last_expiry.max(expiry.expiry_step);
         }
         require(
-            self.expiries.windows(2).all(|w| w[0].listed_step <= w[1].listed_step),
+            self.expiries
+                .windows(2)
+                .all(|w| w[0].listed_step <= w[1].listed_step),
             "expiries must be sorted by listing step",
         )?;
         let mut expiry_steps: Vec<_> = self.expiries.iter().map(|e| e.expiry_step).collect();
         expiry_steps.sort_unstable();
-        require(expiry_steps.windows(2).all(|w| w[0] != w[1]), "duplicate expiry")?;
+        require(
+            expiry_steps.windows(2).all(|w| w[0] != w[1]),
+            "duplicate expiry",
+        )?;
         let end_ns = i128::from(self.start_ts_ns)
             + i128::from(last_expiry) * i128::from(self.step_seconds) * 1_000_000_000;
         require(end_ns <= i128::from(i64::MAX), "timestamp overflow")?;
         require(
-            self.regimes.windows(2).all(|w| w[0].start_step < w[1].start_step)
-                && self.regimes.iter().all(|r| r.start_step > 0 && r.start_step <= self.steps),
+            self.regimes
+                .windows(2)
+                .all(|w| w[0].start_step < w[1].start_step)
+                && self
+                    .regimes
+                    .iter()
+                    .all(|r| r.start_step > 0 && r.start_step <= self.steps),
             "regime steps must be unique, increasing and within 1..=steps",
         )?;
         for regime in &self.regimes {
@@ -253,7 +275,8 @@ impl MarketConfig {
         require(
             self.shocks.windows(2).all(|w| w[0].step < w[1].step)
                 && self.shocks.iter().all(|s| {
-                    s.step > 0 && s.step <= self.steps
+                    s.step > 0
+                        && s.step <= self.steps
                         && in_range(s.log_return, -5.0, 5.0)
                         && in_range(s.variance_add, -4.0, 4.0)
                 }),

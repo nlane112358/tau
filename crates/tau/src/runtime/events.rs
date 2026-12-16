@@ -14,7 +14,11 @@ pub struct EventTime {
 
 impl EventTime {
     pub fn simultaneous(ts_ns: i64) -> Self {
-        Self { exchange_ns: ts_ns, available_ns: ts_ns, received_ns: ts_ns }
+        Self {
+            exchange_ns: ts_ns,
+            available_ns: ts_ns,
+            received_ns: ts_ns,
+        }
     }
 
     pub fn is_valid(self) -> bool {
@@ -30,15 +34,29 @@ impl EventTime {
 pub enum MarketEvent {
     InstrumentDefined(Contract),
     Quote(Quote),
-    Trade { contract_id: u64, price: f64, quantity: u32 },
+    Trade {
+        contract_id: u64,
+        price: f64,
+        quantity: u32,
+    },
     MarketSnapshot(Frame),
     /// Point-in-time reference inputs (one underlying per stream).
-    Reference { spot: f64, rate: f64, dividend_yield: f64 },
+    Reference {
+        spot: f64,
+        rate: f64,
+        dividend_yield: f64,
+    },
     /// Explicit exchange-time snapshot boundary, not a wall-clock timer.
     ChainBoundary,
     /// Reconstructed frame with independent exchange times for execution safety.
-    ChainSnapshot { frame: Frame, provenance: SnapshotProvenance },
-    ModelPrediction { model_id: String, values: Vec<f64> },
+    ChainSnapshot {
+        frame: Frame,
+        provenance: SnapshotProvenance,
+    },
+    ModelPrediction {
+        model_id: String,
+        values: Vec<f64>,
+    },
     Settlement(Settlement),
     Timer,
 }
@@ -71,16 +89,29 @@ pub struct MarketEnvelope {
 impl MarketEnvelope {
     /// Structural validation shared by storage, chain reconstruction and runtime.
     pub fn validate_time(&self) -> Result<(), crate::error::TauError> {
-        let invalid = || crate::error::TauError::InvalidMarketData("invalid event timestamps or snapshot provenance".into());
-        if !self.time.is_valid() { return Err(invalid()); }
+        let invalid = || {
+            crate::error::TauError::InvalidMarketData(
+                "invalid event timestamps or snapshot provenance".into(),
+            )
+        };
+        if !self.time.is_valid() {
+            return Err(invalid());
+        }
         if let Some(frame) = self.event.frame() {
-            if frame.ts_ns != self.time.exchange_ns { return Err(invalid()); }
+            if frame.ts_ns != self.time.exchange_ns {
+                return Err(invalid());
+            }
         }
         if let MarketEvent::ChainSnapshot { frame, provenance } = &self.event {
             if provenance.spot_exchange_ns > frame.ts_ns
                 || provenance.quote_exchange_ns.len() != frame.quotes.len()
-                || frame.quotes.iter().any(|q| provenance.quote_exchange_ns.get(&q.contract.id)
-                    .is_none_or(|&t| t > frame.ts_ns)) {
+                || frame.quotes.iter().any(|q| {
+                    provenance
+                        .quote_exchange_ns
+                        .get(&q.contract.id)
+                        .is_none_or(|&t| t > frame.ts_ns)
+                })
+            {
                 return Err(invalid());
             }
         }
@@ -88,7 +119,11 @@ impl MarketEnvelope {
     }
 
     pub fn snapshot(sequence: u64, frame: Frame) -> Self {
-        Self { sequence, time: EventTime::simultaneous(frame.ts_ns), event: MarketEvent::MarketSnapshot(frame) }
+        Self {
+            sequence,
+            time: EventTime::simultaneous(frame.ts_ns),
+            event: MarketEvent::MarketSnapshot(frame),
+        }
     }
 }
 
@@ -136,11 +171,18 @@ pub enum ExecutionEvent {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Event {
-    Started { run_id: String, model_id: Option<String>, account: Account },
+    Started {
+        run_id: String,
+        model_id: Option<String>,
+        account: Account,
+    },
     MarketReceived(MarketEnvelope),
     Intent(Intent),
     OrderSubmitted(OrderRequest),
-    RiskRejected { id: OrderId, reason: String },
+    RiskRejected {
+        id: OrderId,
+        reason: String,
+    },
     Execution(ExecutionEvent),
     Failed(String),
     Ended,

@@ -104,7 +104,12 @@ impl MarketPath {
         let mut jump_count = 0;
         let mut stress_shock = false;
         if step > 0 {
-            if self.config.regimes.get(self.regime).is_some_and(|r| r.start_step == step) {
+            if self
+                .config
+                .regimes
+                .get(self.regime)
+                .is_some_and(|r| r.start_step == step)
+            {
                 self.regime += 1;
             }
             let p = if self.regime == 0 {
@@ -115,14 +120,22 @@ impl MarketPath {
             let dt = self.config.dt_years();
             let v = self.raw_variance.max(0.0);
             let (zs, independent) = self.rng.normal_pair();
-            let zv = p.correlation * zs + (1.0 - p.correlation.powi(2)).max(0.0).sqrt() * independent;
+            let zv =
+                p.correlation * zs + (1.0 - p.correlation.powi(2)).max(0.0).sqrt() * independent;
             jump_count = self.rng.poisson(p.jump_intensity * dt);
-            let mut log_return = (p.drift - 0.5 * v - p.jump_intensity * p.jump_log_size.exp_m1()) * dt
-                + (v * dt).sqrt() * zs + f64::from(jump_count) * p.jump_log_size;
+            let mut log_return = (p.drift - 0.5 * v - p.jump_intensity * p.jump_log_size.exp_m1())
+                * dt
+                + (v * dt).sqrt() * zs
+                + f64::from(jump_count) * p.jump_log_size;
             // Full truncation Euler: use positive variance in coefficients, retain raw state.
             self.raw_variance += p.mean_reversion * (p.long_run_variance - v) * dt
                 + p.vol_of_vol * (v * dt).sqrt() * zv;
-            if let Some(shock) = self.config.shocks.get(self.next_shock).filter(|s| s.step == step) {
+            if let Some(shock) = self
+                .config
+                .shocks
+                .get(self.next_shock)
+                .filter(|s| s.step == step)
+            {
                 log_return += shock.log_return;
                 self.raw_variance += shock.variance_add;
                 self.next_shock += 1;
@@ -131,7 +144,9 @@ impl MarketPath {
             self.spot *= log_return.exp();
         }
         if !self.spot.is_finite() || self.spot <= 0.0 || !self.raw_variance.is_finite() {
-            return Err(TauError::InvalidMarketData("simulation became nonfinite".into()));
+            return Err(TauError::InvalidMarketData(
+                "simulation became nonfinite".into(),
+            ));
         }
         Ok(LatentState {
             path_id: self.path_id,
@@ -150,7 +165,9 @@ impl MarketPath {
             }
             let center = (self.spot / self.config.strike_spacing).round().max(1.0);
             if !center.is_finite() || center > 1e12 {
-                return Err(TauError::InvalidMarketData("strike grid out of range".into()));
+                return Err(TauError::InvalidMarketData(
+                    "strike grid out of range".into(),
+                ));
             }
             let radius = i64::from(self.config.strikes_each_side);
             let center = center as i64;
@@ -166,7 +183,11 @@ impl MarketPath {
                     kind: OptionKind::Call,
                     multiplier: self.config.contract_multiplier,
                 };
-                let put = Contract { id: self.next_contract + 1, kind: OptionKind::Put, ..call };
+                let put = Contract {
+                    id: self.next_contract + 1,
+                    kind: OptionKind::Put,
+                    ..call
+                };
                 self.next_contract += 2;
                 contracts.push((call, put));
             }
@@ -178,16 +199,25 @@ impl MarketPath {
 
     fn quote(&self, contract: Contract, price: f64, variance: f64) -> Result<Quote, TauError> {
         let l = self.config.liquidity;
-        let factor = 1.0 + l.volatility_loading * variance.sqrt()
+        let factor = 1.0
+            + l.volatility_loading * variance.sqrt()
             + l.moneyness_loading * (contract.strike.ln() - self.spot.ln()).abs();
         let half = (l.relative_half_spread * price * factor).max(l.tick * 0.5);
         let bid = ((price - half).max(0.0) / l.tick).floor() * l.tick;
         let ask = (((price + half) / l.tick).ceil() * l.tick).max(bid + l.tick);
         let size = (f64::from(l.base_size) / factor).floor().max(1.0) as u32;
         if !bid.is_finite() || !ask.is_finite() || ask <= bid {
-            return Err(TauError::InvalidMarketData("invalid synthetic quote".into()));
+            return Err(TauError::InvalidMarketData(
+                "invalid synthetic quote".into(),
+            ));
         }
-        Ok(Quote { contract, bid, ask, bid_size: size, ask_size: size })
+        Ok(Quote {
+            contract,
+            bid,
+            ask,
+            bid_size: size,
+            ask_size: size,
+        })
     }
 
     fn frame(&mut self, step: u32) -> Result<MarketFrame, TauError> {
@@ -198,12 +228,19 @@ impl MarketPath {
         for series in &self.active {
             if series.expiry.expiry_step == step {
                 for &(call, put) in &series.contracts {
-                    settlements.push(Settlement { contract: call, payoff: (self.spot - call.strike).max(0.0) });
-                    settlements.push(Settlement { contract: put, payoff: (put.strike - self.spot).max(0.0) });
+                    settlements.push(Settlement {
+                        contract: call,
+                        payoff: (self.spot - call.strike).max(0.0),
+                    });
+                    settlements.push(Settlement {
+                        contract: put,
+                        payoff: (put.strike - self.spot).max(0.0),
+                    });
                 }
             } else {
                 let maturity = f64::from(series.expiry.expiry_step - step) * self.config.dt_years();
-                let slice = PricingSlice::new(self.spot, truth.variance, maturity, self.config.pricing)?;
+                let slice =
+                    PricingSlice::new(self.spot, truth.variance, maturity, self.config.pricing)?;
                 for &(call, put) in &series.contracts {
                     let prices = slice.prices(call.strike)?;
                     quotes.push(self.quote(call, prices.call, truth.variance)?);
@@ -280,13 +317,25 @@ impl From<MarketFrame> for tau::options::Frame {
             spot: frame.spot,
             rate: frame.rate,
             dividend_yield: frame.dividend_yield,
-            quotes: frame.quotes.into_iter().map(|q| tau::options::Quote {
-                contract: contract(q.contract), bid: q.bid, ask: q.ask,
-                bid_size: q.bid_size, ask_size: q.ask_size,
-            }).collect(),
-            settlements: frame.settlements.into_iter().map(|s| tau::options::Settlement {
-                contract: contract(s.contract), payoff: s.payoff,
-            }).collect(),
+            quotes: frame
+                .quotes
+                .into_iter()
+                .map(|q| tau::options::Quote {
+                    contract: contract(q.contract),
+                    bid: q.bid,
+                    ask: q.ask,
+                    bid_size: q.bid_size,
+                    ask_size: q.ask_size,
+                })
+                .collect(),
+            settlements: frame
+                .settlements
+                .into_iter()
+                .map(|s| tau::options::Settlement {
+                    contract: contract(s.contract),
+                    payoff: s.payoff,
+                })
+                .collect(),
         }
     }
 }
