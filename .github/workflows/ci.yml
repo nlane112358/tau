@@ -40,7 +40,7 @@ jobs:
         run: cargo check --workspace --all-targets
 
       - name: Run core tests
-        run: cargo test -p tau -p tau-synthetic
+        run: cargo test --locked -p tau -p tau-synthetic --all-features
 
   python:
     name: Python wheel build & tests

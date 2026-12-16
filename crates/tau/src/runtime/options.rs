@@ -24,21 +24,32 @@ impl ExecutionBackend for SimulatedBroker {
 
     fn on_market(&mut self, event: &MarketEnvelope) -> Result<Vec<ExecutionEvent>, TauError> {
         self.decision_ns = Some(event.time.received_ns);
-        let MarketEvent::MarketSnapshot(frame) = &event.event else { return Ok(vec![]); };
+        let Some(frame) = event.event.frame() else { return Ok(vec![]); };
         let mut events = vec![];
         // A later *receipt* is not enough: a delayed quote observed before the
         // order's decision time cannot serve as a simulated fill.
         let eligible = self.pending.as_ref().is_some_and(|o| frame.ts_ns > o.decision_ns);
         let attempted = if eligible { self.pending.take() } else { None };
         let submitted = if let Some(order) = attempted {
-            match self.session.submit(order.basket) {
+            let fresh = match &event.event {
+                MarketEvent::ChainSnapshot { provenance, .. } => {
+                    (order.basket.hedge_units == 0.0 || provenance.spot_exchange_ns > order.decision_ns)
+                        && order.basket.legs.iter().all(|leg| provenance.quote_exchange_ns
+                            .get(&leg.contract_id).is_some_and(|&t| t > order.decision_ns))
+                }
+                _ => true,
+            };
+            if !fresh {
+                events.push(ExecutionEvent::OrderRejected { id: order.id, reason: "missing or pre-decision execution quote".into() });
+                None
+            } else { match self.session.submit(order.basket) {
                 Ok(()) => Some(order.id),
                 Err(TauError::BrokerError(reason)) => {
                     events.push(ExecutionEvent::OrderRejected { id: order.id, reason });
                     None
                 }
                 Err(e) => return Err(e),
-            }
+            } }
         } else { None };
         let report = self.session.advance(frame.clone())?;
         match (submitted, &report.outcome) {

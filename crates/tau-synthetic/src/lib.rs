@@ -13,4 +13,4 @@ pub use market::{Contract, LatentState, MarketFrame, MarketPath, Quote, Settleme
 pub use pricing::{PricePair, PricingSlice};
 pub use tau::vol::OptionKind;
 
-pub use runtime::Synthetic;
+pub use runtime::{Synthetic, SyntheticEvents};

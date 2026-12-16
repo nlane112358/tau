@@ -7,7 +7,7 @@ struct AtmStraddle { entered: bool }
 
 impl Strategy for AtmStraddle {
     fn on_event(&mut self, ctx: &Context<'_>) -> Result<Vec<Intent>, TauError> {
-        let tau::runtime::MarketEvent::MarketSnapshot(frame) = &ctx.market.event else { return Ok(vec![]); };
+        let Some(frame) = ctx.market.event.frame() else { return Ok(vec![]); };
         if self.entered { return Ok(vec![]); }
         let Some(call) = frame.quotes.iter().filter(|q| q.contract.kind == OptionKind::Call)
             .min_by(|a,b| (a.contract.strike-frame.spot).abs().total_cmp(&(b.contract.strike-frame.spot).abs())) else { return Ok(vec![]); };

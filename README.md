@@ -175,3 +175,7 @@ Build and run the offline core benchmarks with `cargo build --release -p tau-ben
 ### Event-driven options runtime
 
 See [Generic event-driven options runtime](docs/runtime.md) for compile-time backend composition, causal replay, risk checks and event journaling.
+
+### Canonical market data backends
+
+See [Market data backends](docs/data-backends.md) for streaming ingestion, receipt-time storage queries, incremental options-chain reconstruction and synthetic event replay.

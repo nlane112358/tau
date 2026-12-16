@@ -6,3 +6,10 @@ rust-version.workspace = true
 
 [dependencies]
 tau = { path = "../tau" }
+
+[features]
+data-json = ["tau/data-json"]
+
+[[example]]
+name = "data_replay"
+required-features = ["data-json"]

@@ -148,11 +148,12 @@ impl<D: DataBackend, E: ExecutionBackend, R: RiskBackend, S: Strategy, J: Journa
             }
             DataPoll::Event(e) => e,
         };
-        if !envelope.time.is_valid() || self.last.is_some_and(|(s,t)| envelope.sequence <= s || envelope.time.received_ns < t) {
+        crate::data::validate_event(&envelope)?;
+        if self.last.is_some_and(|(s,t)| envelope.sequence <= s || envelope.time.received_ns < t) {
             return Err(TauError::InvalidMarketData("invalid causal timestamp or feed sequence".into()));
         }
-        if let MarketEvent::MarketSnapshot(frame) = &envelope.event {
-            if frame.ts_ns != envelope.time.exchange_ns || self.frame.as_ref().is_some_and(|f| f.ts_ns >= frame.ts_ns) {
+        if let Some(frame) = envelope.event.frame() {
+            if self.frame.as_ref().is_some_and(|f| f.ts_ns >= frame.ts_ns) {
                 return Err(TauError::InvalidMarketData("snapshot timestamp mismatch or non-increasing exchange time".into()));
             }
         }
@@ -160,7 +161,7 @@ impl<D: DataBackend, E: ExecutionBackend, R: RiskBackend, S: Strategy, J: Journa
         self.record(Event::MarketReceived(envelope.clone()))?;
         let events = self.execution.on_market(&envelope)?;
         self.record_execution(events.clone())?;
-        if let MarketEvent::MarketSnapshot(frame) = &envelope.event { self.frame = Some(frame.clone()); }
+        if let Some(frame) = envelope.event.frame() { self.frame = Some(frame.clone()); }
         let account = self.execution.account();
         let ctx = Context { market: &envelope, account: &account, frame: self.frame.as_ref(), execution_events: &events };
         let intents = self.strategy.on_event(&ctx)?;
@@ -177,7 +178,7 @@ impl<D: DataBackend, E: ExecutionBackend, R: RiskBackend, S: Strategy, J: Journa
                     // Re-read the account after each intent, including pending orders.
                     let account = self.execution.account();
                     let ctx = Context { market: &envelope, account: &account, frame: self.frame.as_ref(), execution_events: &events };
-                    let decision = if matches!(&envelope.event, MarketEvent::MarketSnapshot(_)) {
+                    let decision = if envelope.event.frame().is_some() {
                         self.risk.check(&ctx, &request)
                     } else { Err(TauError::RiskBreach("orders require an executable snapshot".into())) };
                     match decision {

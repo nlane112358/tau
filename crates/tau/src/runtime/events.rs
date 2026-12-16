@@ -32,9 +32,31 @@ pub enum MarketEvent {
     Quote(Quote),
     Trade { contract_id: u64, price: f64, quantity: u32 },
     MarketSnapshot(Frame),
+    /// Point-in-time reference inputs (one underlying per stream).
+    Reference { spot: f64, rate: f64, dividend_yield: f64 },
+    /// Explicit exchange-time snapshot boundary, not a wall-clock timer.
+    ChainBoundary,
+    /// Reconstructed frame with independent exchange times for execution safety.
+    ChainSnapshot { frame: Frame, provenance: SnapshotProvenance },
     ModelPrediction { model_id: String, values: Vec<f64> },
     Settlement(Settlement),
     Timer,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SnapshotProvenance {
+    pub spot_exchange_ns: i64,
+    pub quote_exchange_ns: BTreeMap<u64, i64>,
+}
+
+impl MarketEvent {
+    pub fn frame(&self) -> Option<&Frame> {
+        match self {
+            Self::MarketSnapshot(frame) | Self::ChainSnapshot { frame, .. } => Some(frame),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +69,24 @@ pub struct MarketEnvelope {
 }
 
 impl MarketEnvelope {
+    /// Structural validation shared by storage, chain reconstruction and runtime.
+    pub fn validate_time(&self) -> Result<(), crate::error::TauError> {
+        let invalid = || crate::error::TauError::InvalidMarketData("invalid event timestamps or snapshot provenance".into());
+        if !self.time.is_valid() { return Err(invalid()); }
+        if let Some(frame) = self.event.frame() {
+            if frame.ts_ns != self.time.exchange_ns { return Err(invalid()); }
+        }
+        if let MarketEvent::ChainSnapshot { frame, provenance } = &self.event {
+            if provenance.spot_exchange_ns > frame.ts_ns
+                || provenance.quote_exchange_ns.len() != frame.quotes.len()
+                || frame.quotes.iter().any(|q| provenance.quote_exchange_ns.get(&q.contract.id)
+                    .is_none_or(|&t| t > frame.ts_ns)) {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
     pub fn snapshot(sequence: u64, frame: Frame) -> Self {
         Self { sequence, time: EventTime::simultaneous(frame.ts_ns), event: MarketEvent::MarketSnapshot(frame) }
     }
