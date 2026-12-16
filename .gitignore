@@ -28,3 +28,7 @@ rustc-ice-*.txt
 
 /target
 .venv/
+
+# Python bytecode and cache directories
+__pycache__/
+*.py[cod]

@@ -88,14 +88,10 @@ jobs:
           optimiser = tau.OptimiserConfig(tc_bps=2.0)
           risk = tau.RiskConfig(max_drawdown=0.25, mode=tau.KillSwitchMode.Flatten)
 
-          result = tau.run_backtest(
-              symbols=symbols,
-              timestamps=timestamps,
-              prices=prices,
-              signals=signals,
-              optimiser=optimiser,
-              risk=risk,
-          )
+          strategy = tau.StrategyConfig(signals, optimiser, risk)
+          data = tau.MarketData(symbols, timestamps, prices)
+          execution = tau.ExecutionConfig()
+          result = tau.run_backtest(data, strategy, execution)
           assert result.stats.bar_count == n_bars
           assert result.nav_curve().shape == (n_bars,)
           assert result.drawdown_curve().shape == (n_bars,)

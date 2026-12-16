@@ -4,12 +4,13 @@ pub mod error;
 pub mod optimiser;
 pub mod risk;
 pub mod signals;
+pub mod vol;
 
 pub mod prelude {
     pub use crate::domain::{
         Fill, MarketSnapshot, Order, PerformanceStats, PortfolioState, PriceHistory, Side,
     };
-    pub use crate::engine::{Broker, DataFeed, EngineConfig, TradingEngine};
+    pub use crate::engine::{Broker, DataFeed, EngineConfig, TradingEngine, TradingSession};
     pub use crate::error::TauError;
     pub use crate::optimiser::{
         DiagonalVolModel, EwmaVolModel, L1NeutralConfig, L1NeutralOptimiser, Optimiser,

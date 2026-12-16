@@ -1,6 +1,6 @@
 # tau
 
-`tau` is a Python wheel backed by the tau Rust engine. Backtests accept float64 NumPy prices shaped `(bars, assets)` or a one-dimensional series for a single asset, plus int64 timestamps. Pandas and Polars frames work after calling `.to_numpy()`. Bulk backtests release the GIL while the engine processes bars. `LiveSession` exposes the same signals, optimiser, risk guard, and portfolio accounting one bar at a time.
+`tau` is a Python wheel backed by the tau Rust engine. `MarketData` groups symbols, int64 timestamps, float64 prices shaped `(bars, assets)`, and optional external scores. `StrategyConfig`, `ExecutionConfig`, and `PortfolioConstraints` keep strategy choices, simulation settings, and portfolio rules together. Pandas and Polars frames work after calling `.to_numpy()`. Bulk backtests release the GIL while the engine processes bars. `LiveSession` uses the same Rust `TradingSession` as the backtest engine.
 
 ## Install for development
 
@@ -34,12 +34,16 @@ signals = tau.SignalSet(z_clip=3.0)
 signals.add_short_reversion(0.50, lookback=2)
 signals.add_vol_zscore(0.35, window=15)
 signals.add_medium_drift(0.15, lookback=30)
-optimiser = tau.OptimiserConfig(tc_bps=2.0)
-risk = tau.RiskConfig(mode=tau.KillSwitchMode.Flatten)
-
-result = tau.run_backtest(
-    symbols, timestamps, prices, signals, optimiser, risk,
+strategy = tau.StrategyConfig(
+    signals,
+    tau.OptimiserConfig(tc_bps=2.0),
+    tau.RiskConfig(mode=tau.KillSwitchMode.Flatten),
 )
+data = tau.MarketData(symbols, timestamps, prices)
+execution = tau.ExecutionConfig(slippage_bps=2.0)
+constraints = tau.PortfolioConstraints()
+
+result = tau.run_backtest(data, strategy, execution, constraints)
 
 print(result.stats.annualised_sharpe, result.stats.total_return)
 plt.plot(result.nav_curve())
@@ -48,7 +52,7 @@ plt.ylabel("Portfolio value")
 plt.show()
 ```
 
-`run_backtest` returns summary metrics plus NumPy arrays for `nav_curve()`, `drawdown_curve()`, `return_curve()`, and per-bar `weights()`. The simulated broker applies configurable fixed slippage and commission.
+`run_backtest` returns summary metrics plus NumPy arrays for `nav_curve()`, `drawdown_curve()`, `return_curve()`, and per-bar `weights()`. It also exposes `timestamps`, `symbols`, and `config_snapshot` so charts and reports can use the original bar labels and assumptions. The simulated broker applies configurable fixed slippage and commission. The previous array-based call signature remains available as `run_backtest_arrays`.
 
 ## Build features for ML
 
@@ -66,7 +70,9 @@ Polars input works directly:
 
 ```python
 prices = frame.select("asset_a", "asset_b", "asset_c").to_numpy()
-result = tau.run_backtest(symbols, timestamps, prices, signals, optimiser, risk)
+data = tau.MarketData(symbols, timestamps, prices)
+strategy = tau.StrategyConfig(signals, optimiser, risk)
+result = tau.run_backtest(data, strategy)
 ```
 
 See [`examples/backtest.ipynb`](examples/backtest.ipynb) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.

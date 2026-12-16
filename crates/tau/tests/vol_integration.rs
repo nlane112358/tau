@@ -1,0 +1,156 @@
+use std::f64::consts::PI;
+
+use tau::vol::*;
+
+#[test]
+fn iv_solver_recovers_vol_including_deep_wings_and_short_expiry() {
+    let cases = [
+        (100.0, 100.0, 30.0 / 365.0, 0.22, OptionKind::Call), // ATM 30-day
+        (100.0, 82.0, 14.0 / 365.0, 0.38, OptionKind::Put),   // Deep OTM put wing
+        (600.0, 608.0, 0.25 / 365.0, 0.19, OptionKind::Call), // 6-hour 0DTE wing
+    ];
+
+    for (spot, strike, t, true_vol, kind) in cases {
+        let greeks = black_scholes(spot, strike, t, 0.04, 0.013, true_vol, kind).unwrap();
+        let solved = implied_vol(greeks.price, spot, strike, t, 0.04, 0.013, kind).unwrap();
+        assert!(
+            (solved - true_vol).abs() < 1e-6,
+            "IV mismatch: solved={solved}, true={true_vol}"
+        );
+    }
+}
+
+#[test]
+fn analytical_greeks_match_central_finite_differences() {
+    let (s, k, t, r, q, v) = (100.0, 95.0, 0.25, 0.045, 0.012, 0.28);
+    let g = black_scholes(s, k, t, r, q, v, OptionKind::Call).unwrap();
+
+    let ds = 1e-4;
+    let dv = 1e-4;
+    let dt = 1e-5;
+
+    let up_s = black_scholes(s + ds, k, t, r, q, v, OptionKind::Call).unwrap();
+    let dn_s = black_scholes(s - ds, k, t, r, q, v, OptionKind::Call).unwrap();
+    let up_v = black_scholes(s, k, t, r, q, v + dv, OptionKind::Call).unwrap();
+    let dn_v = black_scholes(s, k, t, r, q, v - dv, OptionKind::Call).unwrap();
+    let dn_t = black_scholes(s, k, t - dt, r, q, v, OptionKind::Call).unwrap();
+
+    let fd_delta = (up_s.price - dn_s.price) / (2.0 * ds);
+    let fd_gamma = (up_s.delta - dn_s.delta) / (2.0 * ds);
+    let fd_vega = (up_v.price - dn_v.price) / (2.0 * dv);
+    let fd_vanna = (up_v.delta - dn_v.delta) / (2.0 * dv);
+    let fd_charm_day = ((dn_t.delta - g.delta) / dt) / 365.0;
+
+    assert!((g.delta - fd_delta).abs() < 1e-5);
+    assert!((g.gamma - fd_gamma).abs() < 1e-5);
+    assert!((g.vega - fd_vega).abs() < 1e-4);
+    assert!((g.vanna - fd_vanna).abs() < 1e-4);
+    assert!((g.charm_per_day - fd_charm_day).abs() < 1e-4);
+}
+
+#[test]
+fn svi_fitter_recovers_arbitrage_free_equity_skew() {
+    let true_slice = SviSlice {
+        a: 0.0020,
+        b: 0.085,
+        rho: -0.68,
+        m: 0.015,
+        sigma: 0.14,
+        t_years: 30.0 / 365.0,
+    };
+    let forward = 500.0;
+    let strikes = [
+        420.0, 445.0, 465.0, 480.0, 495.0, 500.0, 510.0, 525.0, 545.0, 570.0,
+    ];
+
+    let quotes: Vec<SmileQuote> = strikes
+        .iter()
+        .enumerate()
+        .map(|(i, &strike)| {
+            // Add tiny realistic bid/ask observation jitter (+/- 0.05 vol pts).
+            let jitter = if i % 2 == 0 { 0.0005 } else { -0.0005 };
+            SmileQuote {
+                strike,
+                iv: true_slice.implied_vol_for_strike(strike, forward) + jitter,
+                weight: 1.0,
+            }
+        })
+        .collect();
+
+    let report = fit_svi_slice(&quotes, forward, true_slice.t_years).unwrap();
+    assert!(
+        report.butterfly_arb_free,
+        "min g(k) = {}",
+        report.min_g_score
+    );
+    assert!(report.rmse_vol < 0.001, "rmse_vol = {}", report.rmse_vol);
+}
+
+#[test]
+fn delta_hedge_captures_realized_vs_implied_vol_spread() {
+    // Deterministic GBM path with 30% realized vol vs 20% implied vol.
+    let mut seed: u64 = 1337;
+    let mut next_normal = || {
+        let mut uniform = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (((seed >> 11) as f64) / ((1u64 << 53) as f64)).max(1e-12)
+        };
+        (-2.0 * uniform().ln()).sqrt() * (2.0 * PI * uniform()).cos()
+    };
+
+    let steps = 240;
+    let t0 = 30.0 / 365.0;
+    let dt = t0 / steps as f64;
+    let real_vol = 0.30;
+    let imp_vol = 0.20;
+
+    let mut spot = 100.0;
+    let mut path = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let t_rem = (t0 - i as f64 * dt).max(0.0);
+        path.push(OptionPathStep {
+            t_years_remaining: t_rem,
+            spot,
+            implied_vol: imp_vol,
+        });
+        spot *= ((-0.5 * real_vol * real_vol) * dt + real_vol * dt.sqrt() * next_normal()).exp();
+    }
+
+    let base_cfg = DeltaHedgeConfig {
+        kind: OptionKind::Call,
+        strike: 100.0,
+        rate: 0.0,
+        div_yield: 0.0,
+        option_qty: 1.0,
+        multiplier: 100.0,
+        hedge_half_spread_bps: 0.0,
+        hedge_commission_per_unit: 0.0,
+        policy: HedgePolicy::EveryStep,
+    };
+
+    let result = simulate_delta_hedge(&base_cfg, &path).unwrap();
+    assert!(
+        result.total_pnl > 0.0,
+        "long gamma with realized > implied should profit"
+    );
+    assert!(
+        (result.total_pnl - result.theoretical_gamma_theta_pnl).abs() < 40.0,
+        "total={} vs theoretical={}",
+        result.total_pnl,
+        result.theoretical_gamma_theta_pnl
+    );
+
+    // Verify band hedging dramatically cuts rehedges and spread cost.
+    let mut tight_cfg = base_cfg;
+    tight_cfg.hedge_half_spread_bps = 2.0;
+    let every_step_cost = simulate_delta_hedge(&tight_cfg, &path).unwrap();
+
+    tight_cfg.policy = HedgePolicy::DeltaBand {
+        max_delta_drift: 0.05,
+    };
+    let band_cost = simulate_delta_hedge(&tight_cfg, &path).unwrap();
+    assert!(band_cost.rehedge_count < every_step_cost.rehedge_count);
+    assert!(band_cost.total_hedge_costs < every_step_cost.total_hedge_costs);
+}

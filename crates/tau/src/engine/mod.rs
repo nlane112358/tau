@@ -1,10 +1,13 @@
 use std::collections::VecDeque;
 
-use crate::domain::{Fill, MarketSnapshot, Order, PerformanceStats, PortfolioState, PriceHistory};
+use crate::domain::{Fill, MarketSnapshot, Order, PerformanceStats, PortfolioState};
 use crate::error::TauError;
 use crate::optimiser::{Optimiser, RebalanceContext};
-use crate::risk::{RiskDecision, RiskGuard};
+use crate::risk::RiskGuard;
 use crate::signals::SignalBlender;
+
+mod session;
+pub use session::TradingSession;
 
 /// Port for historical or live market snapshots.
 pub trait DataFeed {
@@ -52,15 +55,9 @@ impl Default for EngineConfig {
 pub struct TradingEngine<F, B, O> {
     feed: F,
     broker: B,
-    blender: SignalBlender,
-    optimiser: O,
-    risk_guard: RiskGuard,
-    history: PriceHistory,
-    portfolio: PortfolioState,
+    session: TradingSession<O>,
     config: EngineConfig,
-    flatten_events: u64,
     bar_idx: usize,
-    ready_bars: usize,
     pending_orders: VecDeque<(usize, Vec<Order>)>,
 }
 
@@ -74,44 +71,31 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         portfolio: PortfolioState,
         config: EngineConfig,
     ) -> Result<Self, TauError> {
-        if config.rebalance_every == 0 {
-            return Err(TauError::InvalidConfig(
-                "rebalance_every must be at least 1".into(),
-            ));
-        }
-        if let Some(groups) = blender.group_ids() {
-            if groups.len() != portfolio.asset_count() {
-                return Err(TauError::DimensionMismatch {
-                    expected: portfolio.asset_count(),
-                    actual: groups.len(),
-                });
-            }
-        }
-        let required_bars = blender.min_bars().max(optimiser.min_bars()).max(2);
-        let history = PriceHistory::new(portfolio.asset_count(), required_bars)?;
+        let session = TradingSession::new(
+            blender,
+            optimiser,
+            risk_guard,
+            portfolio,
+            config.min_trade_notional,
+            config.rebalance_every,
+        )?;
 
         Ok(Self {
             feed,
             broker,
-            blender,
-            optimiser,
-            risk_guard,
-            history,
-            portfolio,
+            session,
             config,
-            flatten_events: 0,
             bar_idx: 0,
-            ready_bars: 0,
             pending_orders: VecDeque::new(),
         })
     }
 
     pub fn portfolio(&self) -> &PortfolioState {
-        &self.portfolio
+        self.session.portfolio()
     }
 
     pub fn flatten_events(&self) -> u64 {
-        self.flatten_events
+        self.session.flatten_events()
     }
 
     /// Overrides the annualized cash interest rate used on subsequent `step` calls.
@@ -133,7 +117,7 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         if !orders.is_empty() {
             let fills = self.broker.submit_orders(orders, snapshot)?;
             for fill in &fills {
-                self.portfolio.apply_fill(fill)?;
+                self.session.apply_fill(fill)?;
             }
         }
         Ok(())
@@ -165,13 +149,12 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         let current_bar = self.bar_idx;
         self.bar_idx += 1;
 
-        self.history.push(&snapshot)?;
-        self.portfolio.apply_carry(
+        self.session.apply_carry(
             self.config.cash_rate_annual,
             self.config.short_borrow_bps_annual,
             self.config.bars_per_year,
         )?;
-        self.portfolio.mark_to_market(&snapshot)?;
+        self.session.update_market(&snapshot)?;
 
         while let Some((exec_bar, _)) = self.pending_orders.front() {
             if *exec_bar > current_bar {
@@ -182,77 +165,15 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
             }
         }
 
-        if !self.history.is_ready() {
-            return Ok(true);
-        }
-
-        let should_rebalance = self.ready_bars % self.config.rebalance_every == 0;
-        self.ready_bars += 1;
-
-        let target_weights = if should_rebalance {
-            let composite_z = match external_z {
-                Some(ext) => {
-                    if ext.len() != self.portfolio.asset_count() {
-                        return Err(TauError::DimensionMismatch {
-                            expected: self.portfolio.asset_count(),
-                            actual: ext.len(),
-                        });
-                    }
-                    if ext.iter().any(|x| !x.is_finite()) {
-                        return Err(TauError::InvalidMarketData(
-                            "external signal contains non-finite value".into(),
-                        ));
-                    }
-                    if self.blender.is_empty() {
-                        ext.to_vec()
-                    } else {
-                        self.blender
-                            .score(&self.history)
-                            .into_iter()
-                            .zip(ext)
-                            .map(|(a, &b)| a + b)
-                            .collect()
-                    }
-                }
-                None => self.blender.score(&self.history),
-            };
-            let prev_weights = self.portfolio.current_weights();
-            let proposed = self.optimiser.rebalance_with_context(
-                &composite_z,
-                &self.history,
-                &prev_weights,
-                ctx,
-            )?;
-            match self.risk_guard.evaluate(&proposed, &self.portfolio)? {
-                RiskDecision::Approved(w) => Some(w),
-                RiskDecision::Flatten { .. } => {
-                    self.flatten_events += 1;
-                    Some(vec![0.0; self.portfolio.asset_count()])
-                }
-            }
-        } else if let Some(RiskDecision::Flatten { .. }) =
-            self.risk_guard.check_drawdown(&self.portfolio)?
-        {
-            // Still enforce the drawdown kill switch between rebalance dates.
-            self.flatten_events += 1;
-            Some(vec![0.0; self.portfolio.asset_count()])
-        } else {
-            None
-        };
-
-        if let Some(target_weights) = target_weights {
-            let orders = self.portfolio.diff_to_orders(
-                &target_weights,
-                &snapshot,
-                self.config.min_trade_notional,
-            )?;
-            if !orders.is_empty() {
-                if self.config.execution_delay_bars == 0 {
-                    self.execute_orders(&orders, &snapshot)?;
-                } else {
-                    self.pending_orders
-                        .push_back((current_bar + self.config.execution_delay_bars, orders));
-                }
+        let orders = self
+            .session
+            .orders_for_current_bar(&snapshot, external_z, ctx)?;
+        if !orders.is_empty() {
+            if self.config.execution_delay_bars == 0 {
+                self.execute_orders(&orders, &snapshot)?;
+            } else {
+                self.pending_orders
+                    .push_back((current_bar + self.config.execution_delay_bars, orders));
             }
         }
 
@@ -262,6 +183,6 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
     /// Runs until the feed ends or a halting error occurs.
     pub fn run(&mut self) -> Result<PerformanceStats, TauError> {
         while self.step()? {}
-        Ok(self.portfolio.stats(self.config.bars_per_year))
+        Ok(self.session.portfolio().stats(self.config.bars_per_year))
     }
 }

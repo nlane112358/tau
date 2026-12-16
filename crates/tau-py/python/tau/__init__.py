@@ -1,0 +1,261 @@
+"""Python interface for the Rust-backed tau research and trading engine."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Sequence
+
+import numpy as np
+
+from . import _core
+
+Side = _core.Side
+KillSwitchMode = _core.KillSwitchMode
+SignalSet = _core.SignalSet
+OptimiserConfig = _core.OptimiserConfig
+RiskConfig = _core.RiskConfig
+StrategyConfig = _core.StrategyConfig
+ExecutionConfig = _core.ExecutionConfig
+PortfolioConstraints = _core.PortfolioConstraints
+Order = _core.Order
+PerformanceStats = _core.PerformanceStats
+LiveSession = _core.LiveSession
+price_features = _core.price_features
+calc_iv = _core.calc_iv
+__version__ = _core.__version__
+
+
+def _as_timestamps(values: Any) -> np.ndarray:
+    if hasattr(values, "asi8"):
+        return np.ascontiguousarray(values.asi8, dtype=np.int64)
+    if hasattr(values, "to_numpy"):
+        values = values.to_numpy()
+    array = np.asarray(values)
+    if np.issubdtype(array.dtype, np.datetime64):
+        array = array.astype("datetime64[ns]").astype(np.int64)
+    return np.ascontiguousarray(array, dtype=np.int64).reshape(-1)
+
+
+@dataclass(frozen=True)
+class MarketData:
+    """Aligned symbols, timestamps, prices, and optional external scores.
+
+    Use ``MarketData.from_frame(frame)`` for a Pandas DataFrame with a datetime
+    index. For Polars frames, pass the datetime column name explicitly.
+    """
+
+    symbols: Sequence[str]
+    timestamps: Any
+    prices: Any
+    external_scores: Any | None = None
+
+    def __post_init__(self) -> None:
+        prices = np.asarray(self.prices, dtype=np.float64)
+        if prices.ndim == 1:
+            prices = prices.reshape(-1, 1)
+        if prices.ndim != 2:
+            raise ValueError("prices must be a one- or two-dimensional array")
+        timestamps = _as_timestamps(self.timestamps)
+        symbols = tuple(str(symbol) for symbol in self.symbols)
+        if len(timestamps) != prices.shape[0]:
+            raise ValueError(
+                f"timestamps length ({len(timestamps)}) does not match price rows ({prices.shape[0]})"
+            )
+        if len(symbols) != prices.shape[1]:
+            raise ValueError(
+                f"symbols length ({len(symbols)}) does not match price columns ({prices.shape[1]})"
+            )
+        external_scores = self.external_scores
+        if external_scores is not None:
+            external_scores = np.asarray(external_scores, dtype=np.float64)
+            if external_scores.shape != prices.shape:
+                raise ValueError(
+                    "external_scores shape must match prices shape "
+                    f"({prices.shape}), got {external_scores.shape}"
+                )
+            external_scores = np.ascontiguousarray(external_scores)
+        object.__setattr__(self, "symbols", symbols)
+        object.__setattr__(self, "timestamps", timestamps)
+        object.__setattr__(self, "prices", np.ascontiguousarray(prices))
+        object.__setattr__(self, "external_scores", external_scores)
+
+    @classmethod
+    def from_frame(
+        cls,
+        frame: Any,
+        *,
+        timestamp_column: str | None = None,
+        external_scores: Any | None = None,
+    ) -> MarketData:
+        """Build market data directly from Pandas or Polars price frames."""
+        columns = list(frame.columns)
+        index = getattr(frame, "index", None)
+
+        if timestamp_column is not None:
+            if timestamp_column not in columns:
+                raise ValueError(f"timestamp column {timestamp_column!r} is missing")
+            timestamps = _timestamps_from_column(frame, timestamp_column)
+            symbols = [str(name) for name in columns if name != timestamp_column]
+            if hasattr(frame, "drop") and hasattr(frame, "select"):
+                price_frame = frame.drop(timestamp_column)
+            else:
+                price_frame = frame.drop(columns=[timestamp_column])
+        elif index is not None:
+            timestamps = _as_timestamps(index)
+            symbols = [str(name) for name in columns]
+            price_frame = frame
+        else:
+            raise ValueError(
+                "frame needs a datetime index or a timestamp_column argument"
+            )
+
+        prices = price_frame.to_numpy()
+        return cls(symbols, timestamps, prices, external_scores)
+
+    def _to_core(self) -> _core.MarketData:
+        return _core.MarketData(
+            list(self.symbols),
+            self.timestamps,
+            self.prices,
+            self.external_scores,
+        )
+
+
+def _timestamps_from_column(frame: Any, name: str) -> np.ndarray:
+    if hasattr(frame, "get_column"):
+        column = frame.get_column(name)
+        try:
+            import polars as pl
+
+            if column.dtype.is_temporal():
+                column = column.cast(pl.Datetime("ns"))
+                values = column.cast(pl.Int64).to_numpy()
+            else:
+                values = column.to_numpy()
+        except ImportError:
+            values = column.to_numpy()
+        return _as_timestamps(values)
+    return _as_timestamps(frame[name])
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    """Backtest output with convenient labelled Pandas views."""
+
+    _native: Any
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._native, name)
+
+    def to_frame(self) -> Any:
+        """Return NAV, return, and drawdown curves indexed by result timestamps."""
+        try:
+            import pandas as pd
+        except ImportError as error:
+            raise ImportError("BacktestResult.to_frame() requires pandas") from error
+        index = pd.to_datetime(self.timestamps, unit="ns", utc=True)
+        return pd.DataFrame(
+            {
+                "nav": self.nav_curve(),
+                "return": self.return_curve(),
+                "drawdown": self.drawdown_curve(),
+            },
+            index=index,
+        )
+
+    def weights_frame(self) -> Any:
+        """Return portfolio weights indexed by timestamps and labelled by symbol."""
+        try:
+            import pandas as pd
+        except ImportError as error:
+            raise ImportError("BacktestResult.weights_frame() requires pandas") from error
+        index = pd.to_datetime(self.timestamps, unit="ns", utc=True)
+        return pd.DataFrame(self.weights(), index=index, columns=self.symbols)
+
+
+@dataclass(frozen=True)
+class SVIFitResult:
+    a: float
+    b: float
+    rho: float
+    m: float
+    sigma: float
+    rmse_vol: float
+    butterfly_arb_free: bool
+
+    def as_dict(self) -> dict[str, float | bool]:
+        return {
+            "a": self.a,
+            "b": self.b,
+            "rho": self.rho,
+            "m": self.m,
+            "sigma": self.sigma,
+            "rmse_vol": self.rmse_vol,
+            "butterfly_arb_free": self.butterfly_arb_free,
+        }
+
+
+def run_backtest(
+    data: MarketData | Any,
+    strategy: StrategyConfig,
+    execution: ExecutionConfig | None = None,
+    constraints: PortfolioConstraints | None = None,
+    *,
+    timestamp_column: str | None = None,
+) -> BacktestResult:
+    """Run on a ``MarketData`` object or a Pandas/Polars price frame."""
+    if not isinstance(data, MarketData) and not isinstance(data, _core.MarketData):
+        data = MarketData.from_frame(data, timestamp_column=timestamp_column)
+    core_data = data._to_core() if isinstance(data, MarketData) else data
+    native = _core.run_backtest(core_data, strategy, execution, constraints)
+    return BacktestResult(native)
+
+
+def run_backtest_arrays(*args: Any, **kwargs: Any) -> BacktestResult:
+    """Compatibility wrapper for the original array-based backtest call."""
+    return BacktestResult(_core.run_backtest_arrays(*args, **kwargs))
+
+
+def fit_svi(
+    strikes: Any,
+    ivs: Any,
+    weights: Any | None = None,
+    forward: float | None = None,
+    t_years: float | None = None,
+) -> SVIFitResult:
+    """Fit an SVI smile and return named parameters instead of a positional tuple."""
+    if forward is None or t_years is None:
+        raise TypeError("forward and t_years are required")
+    strike_array = np.ascontiguousarray(strikes, dtype=np.float64).reshape(-1)
+    iv_array = np.ascontiguousarray(ivs, dtype=np.float64).reshape(-1)
+    weight_array = (
+        np.ones_like(strike_array)
+        if weights is None
+        else np.ascontiguousarray(weights, dtype=np.float64).reshape(-1)
+    )
+    return SVIFitResult(
+        *_core.fit_svi(strike_array, iv_array, weight_array, forward, t_years)
+    )
+
+
+__all__ = [
+    "BacktestResult",
+    "ExecutionConfig",
+    "KillSwitchMode",
+    "LiveSession",
+    "MarketData",
+    "OptimiserConfig",
+    "Order",
+    "PerformanceStats",
+    "PortfolioConstraints",
+    "RiskConfig",
+    "SVIFitResult",
+    "Side",
+    "SignalSet",
+    "StrategyConfig",
+    "calc_iv",
+    "fit_svi",
+    "price_features",
+    "run_backtest",
+    "run_backtest_arrays",
+]

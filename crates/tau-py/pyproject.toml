@@ -16,4 +16,6 @@ research = ["polars>=1.0", "matplotlib>=3.8"]
 
 [tool.maturin]
 bindings = "pyo3"
-module-name = "tau"
+python-source = "python"
+python-packages = ["tau"]
+module-name = "tau._core"
