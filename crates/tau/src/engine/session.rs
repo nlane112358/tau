@@ -35,6 +35,7 @@ pub struct TradingSession<O> {
     flatten_events: u64,
     kill_switch_latched: bool,
     ready_bars: usize,
+    zero_weights: Vec<f64>,
 }
 
 impl<O: Optimiser> TradingSession<O> {
@@ -65,7 +66,8 @@ impl<O: Optimiser> TradingSession<O> {
             }
         }
         let required_bars = blender.min_bars().max(optimiser.min_bars()).max(2);
-        let history = PriceHistory::new(portfolio.asset_count(), required_bars)?;
+        let asset_count = portfolio.asset_count();
+        let history = PriceHistory::new(asset_count, required_bars)?;
         Ok(Self {
             blender,
             optimiser,
@@ -77,6 +79,7 @@ impl<O: Optimiser> TradingSession<O> {
             flatten_events: 0,
             kill_switch_latched: false,
             ready_bars: 0,
+            zero_weights: vec![0.0; asset_count],
         })
     }
 
@@ -162,12 +165,7 @@ impl<O: Optimiser> TradingSession<O> {
         self.ready_bars += 1;
 
         if self.kill_switch_latched {
-            return self.portfolio.diff_to_orders_with_mask(
-                &vec![0.0; self.portfolio.asset_count()],
-                snapshot,
-                self.min_trade_notional,
-                ctx.tradable_mask,
-            );
+            return self.flatten_orders(snapshot, ctx);
         }
 
         let target_weights = if should_rebalance {
@@ -210,14 +208,14 @@ impl<O: Optimiser> TradingSession<O> {
                 RiskDecision::Approved(weights) => Some(weights),
                 RiskDecision::Flatten { .. } => {
                     self.latch_kill_switch();
-                    Some(vec![0.0; self.portfolio.asset_count()])
+                    return self.flatten_orders(snapshot, ctx);
                 }
             }
         } else if let Some(RiskDecision::Flatten { .. }) =
             self.risk_guard.check_drawdown(&self.portfolio)?
         {
             self.latch_kill_switch();
-            Some(vec![0.0; self.portfolio.asset_count()])
+            return self.flatten_orders(snapshot, ctx);
         } else {
             None
         };
@@ -325,5 +323,18 @@ impl<O: Optimiser> TradingSession<O> {
             self.kill_switch_latched = true;
             self.flatten_events += 1;
         }
+    }
+
+    fn flatten_orders(
+        &self,
+        snapshot: &MarketSnapshot,
+        ctx: &RebalanceContext<'_>,
+    ) -> Result<Vec<Order>, TauError> {
+        self.portfolio.diff_to_orders_with_mask(
+            &self.zero_weights,
+            snapshot,
+            self.min_trade_notional,
+            ctx.tradable_mask,
+        )
     }
 }

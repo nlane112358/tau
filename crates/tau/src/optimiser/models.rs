@@ -48,15 +48,15 @@ impl RiskModel for DiagonalVolModel {
                 }) {
                     return self.floor;
                 }
-                let rets: Vec<f64> = (n - self.window..n)
-                    .map(|i| {
+                let returns = || {
+                    (n - self.window..n).map(|i| {
                         (history.price(asset, i).unwrap() / history.price(asset, i - 1).unwrap())
                             .ln()
                     })
-                    .collect();
-                let mean = rets.iter().sum::<f64>() / rets.len() as f64;
-                let var = rets.iter().map(|r| (r - mean).powi(2)).sum::<f64>()
-                    / (rets.len() as f64 - 1.0);
+                };
+                let mean = returns().sum::<f64>() / self.window as f64;
+                let var =
+                    returns().map(|r| (r - mean).powi(2)).sum::<f64>() / (self.window as f64 - 1.0);
                 var.sqrt().max(self.floor)
             })
             .collect()

@@ -179,6 +179,7 @@ impl PriceHistory {
         Some((self.head + index) % self.capacity)
     }
 
+    #[cfg(feature = "serde")]
     pub(crate) fn snapshot_is_valid(&self) -> bool {
         self.asset_count > 0
             && self.capacity >= 2
@@ -328,6 +329,7 @@ impl PortfolioState {
             .filter(|price| price.is_finite() && *price > 0.0)
     }
 
+    #[cfg(feature = "serde")]
     pub(crate) fn snapshot_is_valid(&self) -> bool {
         let n = self.symbols.len();
         n > 0

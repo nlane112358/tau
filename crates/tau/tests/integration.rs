@@ -345,6 +345,55 @@ fn skip_vol_scaled_momentum_and_group_zscore_work_causally() {
 }
 
 #[test]
+fn grouped_scores_handle_interleaved_groups_and_missing_values() {
+    let raw = [10.0, 100.0, 20.0, f64::NAN, 200.0, 5.0];
+    let groups = [9, 2, 9, 2, 2, 7];
+    let scores = group_zscore(&raw, &groups, 3.0);
+    let half_std = 1.0 / 2.0_f64.sqrt();
+    for (actual, expected) in scores
+        .iter()
+        .zip([-half_std, -half_std, half_std, 0.0, half_std, 0.0])
+    {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+
+    struct FixedSignal;
+    impl AlphaSignal for FixedSignal {
+        fn name(&self) -> &str {
+            "fixed"
+        }
+
+        fn min_bars(&self) -> usize {
+            2
+        }
+
+        fn score(&self, _: &PriceHistory) -> Vec<f64> {
+            vec![10.0, 100.0, 20.0, 200.0]
+        }
+    }
+
+    let mut history = PriceHistory::new(4, 2).unwrap();
+    history
+        .push(&MarketSnapshot {
+            ts_ns: 0,
+            prices: vec![1.0; 4],
+        })
+        .unwrap();
+    let blender = SignalBlender::new(3.0)
+        .unwrap()
+        .with_groups(vec![9, 2, 9, 2])
+        .unwrap()
+        .add_signal(1.0, FixedSignal);
+    let blended = blender.score(&history);
+    for (actual, expected) in blended
+        .iter()
+        .zip([-half_std, -half_std, half_std, half_std])
+    {
+        assert!((actual - expected).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn execution_delay_rebalance_cadence_and_carry_apply_accurately() {
     let data = synthetic_snapshots(8, 120, 42);
     let symbols: Vec<String> = (0..8).map(|i| format!("S{i}")).collect();

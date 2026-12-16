@@ -60,6 +60,7 @@ pub struct TradingEngine<F, B, O> {
     session: TradingSession<O>,
     config: EngineConfig,
     bar_idx: usize,
+    allowed_assets: Vec<bool>,
     pending_orders: VecDeque<(usize, Vec<Order>)>,
 }
 
@@ -73,6 +74,7 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         portfolio: PortfolioState,
         config: EngineConfig,
     ) -> Result<Self, TauError> {
+        let asset_count = portfolio.asset_count();
         let session = TradingSession::new(
             blender,
             optimiser,
@@ -88,6 +90,7 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
             session,
             config,
             bar_idx: 0,
+            allowed_assets: vec![false; asset_count],
             pending_orders: VecDeque::new(),
         })
     }
@@ -129,20 +132,9 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         &mut self,
         orders: &[Order],
         snapshot: &MarketSnapshot,
-        allowed_assets: &[bool],
     ) -> Result<(), TauError> {
-        let executable: Vec<Order> = orders
-            .iter()
-            .filter(|order| {
-                allowed_assets
-                    .get(order.asset_idx)
-                    .copied()
-                    .unwrap_or(false)
-            })
-            .cloned()
-            .collect();
-        if !executable.is_empty() {
-            let fills = self.broker.submit_orders(&executable, snapshot)?;
+        if !orders.is_empty() {
+            let fills = self.broker.submit_orders(orders, snapshot)?;
             for fill in &fills {
                 let reference = snapshot.prices.get(fill.asset_idx).copied().ok_or(
                     TauError::DimensionMismatch {
@@ -189,19 +181,17 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
             self.config.bars_per_year,
         )?;
         self.session.begin_market_bar(&snapshot, ctx)?;
-        let mut allowed_assets: Vec<bool> = snapshot
-            .prices
-            .iter()
-            .map(|price| price.is_finite())
-            .collect();
+        for (allowed, price) in self.allowed_assets.iter_mut().zip(&snapshot.prices) {
+            *allowed = price.is_finite();
+        }
         if let Some(mask) = ctx.tradable_mask {
-            if mask.len() != allowed_assets.len() {
+            if mask.len() != self.allowed_assets.len() {
                 return Err(TauError::DimensionMismatch {
-                    expected: allowed_assets.len(),
+                    expected: self.allowed_assets.len(),
                     actual: mask.len(),
                 });
             }
-            for (allowed, &tradable) in allowed_assets.iter_mut().zip(mask) {
+            for (allowed, &tradable) in self.allowed_assets.iter_mut().zip(mask) {
                 *allowed &= tradable;
             }
         }
@@ -214,7 +204,8 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
                 let mut executable = Vec::with_capacity(queued.len());
                 let mut deferred = Vec::new();
                 for order in queued {
-                    if allowed_assets
+                    if self
+                        .allowed_assets
                         .get(order.asset_idx)
                         .copied()
                         .unwrap_or(false)
@@ -224,7 +215,7 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
                         deferred.push(order);
                     }
                 }
-                self.execute_orders(&executable, &snapshot, &allowed_assets)?;
+                self.execute_orders(&executable, &snapshot)?;
                 if !deferred.is_empty() {
                     self.pending_orders.push_back((current_bar + 1, deferred));
                 }
@@ -245,7 +236,7 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
             let flatten_already_pending = is_latched && !self.pending_orders.is_empty();
             if !flatten_already_pending {
                 if self.config.execution_delay_bars == 0 {
-                    self.execute_orders(&orders, &snapshot, &allowed_assets)?;
+                    self.execute_orders(&orders, &snapshot)?;
                 } else {
                     self.pending_orders
                         .push_back((current_bar + self.config.execution_delay_bars, orders));

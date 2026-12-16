@@ -14,6 +14,7 @@ pub struct SignalBlender {
     z_clip: f64,
     cross_sectional: bool,
     group_ids: Option<Vec<usize>>,
+    group_order: Option<Vec<usize>>,
     signals: Vec<(f64, Box<dyn AlphaSignal>)>,
 }
 
@@ -28,6 +29,7 @@ impl SignalBlender {
             z_clip,
             cross_sectional: true,
             group_ids: None,
+            group_order: None,
             signals: Vec::new(),
         })
     }
@@ -48,6 +50,7 @@ impl SignalBlender {
         if group_ids.is_empty() {
             return Err(TauError::InvalidConfig("group_ids cannot be empty".into()));
         }
+        self.group_order = Some(sorted_group_indices(&group_ids));
         self.group_ids = Some(group_ids);
         Ok(self)
     }
@@ -72,25 +75,24 @@ impl SignalBlender {
             .unwrap_or(2)
     }
 
-    fn normalize(&self, raw: &[f64]) -> Vec<f64> {
+    fn normalize_into(&self, raw: &[f64], out: &mut [f64]) {
         if !self.cross_sectional {
-            return raw
-                .iter()
-                .map(|&x| {
-                    if x.is_finite() {
-                        x.clamp(-self.z_clip, self.z_clip)
-                    } else {
-                        0.0
-                    }
-                })
-                .collect();
+            for (&x, score) in raw.iter().zip(out.iter_mut()) {
+                *score = if x.is_finite() {
+                    x.clamp(-self.z_clip, self.z_clip)
+                } else {
+                    0.0
+                };
+            }
+            return;
         }
-        if let Some(groups) = &self.group_ids {
+        if let (Some(groups), Some(order)) = (&self.group_ids, &self.group_order) {
             if groups.len() == raw.len() {
-                return group_zscore(raw, groups, self.z_clip);
+                group_zscore_ordered(raw, groups, order, self.z_clip, out);
+                return;
             }
         }
-        cross_sectional_zscore(raw, self.z_clip)
+        cross_sectional_zscore_into(raw, self.z_clip, out);
     }
 
     pub fn score(&self, history: &PriceHistory) -> Vec<f64> {
@@ -123,6 +125,7 @@ impl SignalBlender {
         }
 
         let mut combined = vec![f64::NAN; n_assets];
+        let mut normalized = vec![0.0; n_assets];
         for (weight, signal) in &self.signals {
             let mut raw = signal.score(history);
             for i in 0..n_assets {
@@ -130,41 +133,52 @@ impl SignalBlender {
                     raw[i] = f64::NAN;
                 }
             }
-            let z = self.normalize(&raw);
+            self.normalize_into(&raw, &mut normalized);
             for i in 0..n_assets {
                 if eligible[i] {
                     if !combined[i].is_finite() {
                         combined[i] = 0.0;
                     }
-                    combined[i] += weight * z[i];
+                    combined[i] += weight * normalized[i];
                 }
             }
         }
-        self.normalize(&combined)
+        self.normalize_into(&combined, &mut normalized);
+        normalized
     }
 }
 
 pub fn cross_sectional_zscore(raw: &[f64], clip: f64) -> Vec<f64> {
-    let valid: Vec<f64> = raw.iter().copied().filter(|x| x.is_finite()).collect();
-    let n = valid.len() as f64;
+    let mut out = vec![0.0; raw.len()];
+    cross_sectional_zscore_into(raw, clip, &mut out);
+    out
+}
+
+fn cross_sectional_zscore_into(raw: &[f64], clip: f64, out: &mut [f64]) {
+    let n = raw.iter().filter(|x| x.is_finite()).count() as f64;
     if n < 2.0 {
-        return vec![0.0; raw.len()];
+        out.fill(0.0);
+        return;
     }
-    let mean = valid.iter().sum::<f64>() / n;
-    let var = valid.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    let mean = raw.iter().filter(|x| x.is_finite()).sum::<f64>() / n;
+    let var = raw
+        .iter()
+        .filter(|x| x.is_finite())
+        .map(|&x| (x - mean).powi(2))
+        .sum::<f64>()
+        / (n - 1.0);
     let std = var.sqrt();
     if std < 1e-12 {
-        return vec![0.0; raw.len()];
+        out.fill(0.0);
+        return;
     }
-    raw.iter()
-        .map(|&x| {
-            if x.is_finite() {
-                ((x - mean) / std).clamp(-clip, clip)
-            } else {
-                0.0
-            }
-        })
-        .collect()
+    for (&x, score) in raw.iter().zip(out.iter_mut()) {
+        *score = if x.is_finite() {
+            ((x - mean) / std).clamp(-clip, clip)
+        } else {
+            0.0
+        };
+    }
 }
 
 fn has_finite_window(history: &PriceHistory, asset: usize, start: usize, end: usize) -> bool {
@@ -178,32 +192,60 @@ fn has_finite_window(history: &PriceHistory, asset: usize, start: usize, end: us
 /// Computes winsorized z-scores independently within each group ID.
 /// Groups with fewer than 2 assets receive score `0.0`.
 pub fn group_zscore(raw: &[f64], groups: &[usize], clip: f64) -> Vec<f64> {
-    if raw.len() != groups.len() {
-        return vec![0.0; raw.len()];
-    }
     let mut out = vec![0.0; raw.len()];
-    let mut seen = Vec::<usize>::new();
-    for &g in groups {
-        if !seen.contains(&g) {
-            seen.push(g);
-        }
+    if raw.len() != groups.len() {
+        return out;
     }
-    for g in seen {
-        let idxs: Vec<usize> = groups
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &gid)| if gid == g { Some(i) } else { None })
-            .collect();
-        if idxs.len() < 2 {
-            continue;
-        }
-        let vals: Vec<f64> = idxs.iter().map(|&i| raw[i]).collect();
-        let zs = cross_sectional_zscore(&vals, clip);
-        for (idx, z) in idxs.into_iter().zip(zs) {
-            out[idx] = z;
-        }
-    }
+    let order = sorted_group_indices(groups);
+    group_zscore_ordered(raw, groups, &order, clip, &mut out);
     out
+}
+
+fn sorted_group_indices(groups: &[usize]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by_key(|&index| groups[index]);
+    order
+}
+
+fn group_zscore_ordered(
+    raw: &[f64],
+    groups: &[usize],
+    order: &[usize],
+    clip: f64,
+    out: &mut [f64],
+) {
+    out.fill(0.0);
+    let mut start = 0;
+    while start < order.len() {
+        let group = groups[order[start]];
+        let mut end = start + 1;
+        while end < order.len() && groups[order[end]] == group {
+            end += 1;
+        }
+        let indices = &order[start..end];
+        let n = indices.iter().filter(|&&i| raw[i].is_finite()).count() as f64;
+        if n >= 2.0 {
+            let mean = indices
+                .iter()
+                .filter_map(|&i| raw[i].is_finite().then_some(raw[i]))
+                .sum::<f64>()
+                / n;
+            let var = indices
+                .iter()
+                .filter_map(|&i| raw[i].is_finite().then_some((raw[i] - mean).powi(2)))
+                .sum::<f64>()
+                / (n - 1.0);
+            let std = var.sqrt();
+            if std >= 1e-12 {
+                for &i in indices {
+                    if raw[i].is_finite() {
+                        out[i] = ((raw[i] - mean) / std).clamp(-clip, clip);
+                    }
+                }
+            }
+        }
+        start = end;
+    }
 }
 
 /// Signal 1: Short-horizon cross-sectional mean reversion.
