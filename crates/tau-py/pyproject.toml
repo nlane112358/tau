@@ -13,7 +13,14 @@ dependencies = ["numpy>=1.24"]
 pandas = ["pandas>=2.0"]
 polars = ["polars>=1.0"]
 plot = ["matplotlib>=3.8"]
-research = ["pandas>=2.0", "polars>=1.0", "matplotlib>=3.8"]
+research = [
+    "pandas>=2.0",
+    "polars>=1.0",
+    "matplotlib>=3.8",
+    "yfinance>=0.2",
+    "lxml>=5.0",
+]
+test = ["pytest>=8.0"]
 
 [tool.maturin]
 bindings = "pyo3"

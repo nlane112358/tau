@@ -10,6 +10,8 @@ pub mod prelude {
     pub use crate::domain::{
         Fill, MarketSnapshot, Order, PerformanceStats, PortfolioState, PriceHistory, Side,
     };
+    #[cfg(feature = "serde")]
+    pub use crate::engine::TradingSessionSnapshot;
     pub use crate::engine::{Broker, DataFeed, EngineConfig, TradingEngine, TradingSession};
     pub use crate::error::TauError;
     pub use crate::optimiser::{

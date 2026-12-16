@@ -12,6 +12,9 @@ pub struct RebalanceContext<'a> {
     pub neutral_groups: Option<&'a [usize]>,
     /// Target portfolio volatility per bar (e.g., `0.10 / 252.0_f64.sqrt()`).
     pub target_bar_vol: Option<f64>,
+    /// Per-bar tradability flags. False assets are pinned to zero by the optimiser
+    /// and cannot receive orders for that bar.
+    pub tradable_mask: Option<&'a [bool]>,
 }
 
 /// Maps composite alpha forecasts and current positions to target portfolio weights.
@@ -97,6 +100,168 @@ pub(super) fn validate_target_vol(target_bar_vol: Option<f64>) -> Result<Option<
     }
 }
 
+pub(super) fn resolve_tradable_mask(
+    n: usize,
+    mask: Option<&[bool]>,
+) -> Result<Vec<bool>, TauError> {
+    match mask {
+        Some(mask) if mask.len() != n => Err(TauError::DimensionMismatch {
+            expected: n,
+            actual: mask.len(),
+        }),
+        Some(mask) => Ok(mask.to_vec()),
+        None => Ok(vec![true; n]),
+    }
+}
+
+/// Re-solves the proximal portfolio objective at different risk-aversion values
+/// until its modeled volatility is as close as possible to the requested target.
+/// The L1 transaction-cost term stays inside every solve, preserving its no-trade
+/// regions around the previous book.
+pub(super) fn target_vol_by_risk_aversion(
+    base_gamma: f64,
+    target_vol: f64,
+    solve: impl Fn(f64) -> Vec<f64>,
+    portfolio_vol: impl Fn(&[f64]) -> f64,
+) -> Vec<f64> {
+    let base_w = solve(base_gamma);
+    let base_vol = portfolio_vol(&base_w);
+    if !base_vol.is_finite() || (base_vol - target_vol).abs() <= target_vol * 1e-6 {
+        return base_w;
+    }
+
+    // Keep the best candidate if leverage, turnover costs, or position bounds make
+    // the requested volatility unreachable.
+    let mut best_w = base_w.clone();
+    let mut best_error = (base_vol - target_vol).abs();
+
+    if base_vol > target_vol {
+        let mut lo = base_gamma;
+        let mut hi = base_gamma;
+        let mut hi_w = base_w;
+        let mut hi_vol = base_vol;
+        for _ in 0..48 {
+            hi *= 2.0;
+            if !hi.is_finite() || hi > 1e14 {
+                break;
+            }
+            hi_w = solve(hi);
+            hi_vol = portfolio_vol(&hi_w);
+            consider_vol_candidate(
+                &mut best_w,
+                &mut best_error,
+                hi_w.clone(),
+                target_vol,
+                &portfolio_vol,
+            );
+            if hi_vol <= target_vol {
+                break;
+            }
+        }
+        if hi_vol > target_vol {
+            return best_w;
+        }
+        for _ in 0..48 {
+            let mid = 0.5 * (lo + hi);
+            let w = solve(mid);
+            let vol = portfolio_vol(&w);
+            consider_vol_candidate(
+                &mut best_w,
+                &mut best_error,
+                w.clone(),
+                target_vol,
+                &portfolio_vol,
+            );
+            if vol > target_vol {
+                lo = mid;
+            } else {
+                hi = mid;
+                hi_w = w;
+            }
+            if hi - lo <= hi.max(1.0) * 1e-10 {
+                break;
+            }
+        }
+        consider_vol_candidate(
+            &mut best_w,
+            &mut best_error,
+            hi_w,
+            target_vol,
+            &portfolio_vol,
+        );
+    } else {
+        let mut hi = base_gamma;
+        let mut lo = base_gamma;
+        let mut lo_w = base_w;
+        let mut lo_vol = base_vol;
+        for _ in 0..48 {
+            lo *= 0.5;
+            if lo < 1e-12 {
+                lo = 1e-12;
+            }
+            lo_w = solve(lo);
+            lo_vol = portfolio_vol(&lo_w);
+            consider_vol_candidate(
+                &mut best_w,
+                &mut best_error,
+                lo_w.clone(),
+                target_vol,
+                &portfolio_vol,
+            );
+            if lo_vol >= target_vol || lo == 1e-12 {
+                break;
+            }
+        }
+        if lo_vol < target_vol {
+            return best_w;
+        }
+        for _ in 0..48 {
+            let mid = 0.5 * (lo + hi);
+            let w = solve(mid);
+            let vol = portfolio_vol(&w);
+            consider_vol_candidate(
+                &mut best_w,
+                &mut best_error,
+                w.clone(),
+                target_vol,
+                &portfolio_vol,
+            );
+            if vol < target_vol {
+                hi = mid;
+            } else {
+                lo = mid;
+                lo_w = w;
+            }
+            if hi - lo <= hi.max(1.0) * 1e-10 {
+                break;
+            }
+        }
+        consider_vol_candidate(
+            &mut best_w,
+            &mut best_error,
+            lo_w,
+            target_vol,
+            &portfolio_vol,
+        );
+    }
+    best_w
+}
+
+fn consider_vol_candidate(
+    best_w: &mut Vec<f64>,
+    best_error: &mut f64,
+    candidate: Vec<f64>,
+    target_vol: f64,
+    portfolio_vol: &impl Fn(&[f64]) -> f64,
+) {
+    let vol = portfolio_vol(&candidate);
+    let error = (vol - target_vol).abs();
+    if vol.is_finite() && error < *best_error {
+        *best_error = error;
+        *best_w = candidate;
+    }
+}
+
 pub(super) fn build_group_indices(
     n: usize,
     neutral_groups: Option<&[usize]>,
@@ -151,27 +316,4 @@ pub(super) fn normalize_exposures(
         }
     }
     Ok(out)
-}
-
-pub(super) fn apply_vol_target(
-    w: &mut [f64],
-    port_vol: f64,
-    target_bar_vol: f64,
-    max_gross: f64,
-    max_w: f64,
-) {
-    if port_vol <= 1e-12 {
-        return;
-    }
-    let gross: f64 = w.iter().map(|x| x.abs()).sum();
-    let max_abs: f64 = w.iter().map(|x| x.abs()).fold(0.0_f64, f64::max);
-    if gross <= 1e-12 || max_abs <= 1e-12 {
-        return;
-    }
-    let desired = target_bar_vol / port_vol;
-    let max_scale = (max_gross / gross).min(max_w / max_abs);
-    let scale = desired.min(max_scale);
-    for x in w.iter_mut() {
-        *x *= scale;
-    }
 }

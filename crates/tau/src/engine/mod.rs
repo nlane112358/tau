@@ -8,6 +8,8 @@ use crate::signals::SignalBlender;
 
 mod session;
 pub use session::TradingSession;
+#[cfg(feature = "serde")]
+pub use session::TradingSessionSnapshot;
 
 /// Port for historical or live market snapshots.
 pub trait DataFeed {
@@ -98,6 +100,15 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         self.session.flatten_events()
     }
 
+    /// Applies an explicit recovery value to a held asset that has delisted.
+    pub fn settle_delisted(
+        &mut self,
+        asset_idx: usize,
+        settlement_price: f64,
+    ) -> Result<(), TauError> {
+        self.session.settle_delisted(asset_idx, settlement_price)
+    }
+
     /// Overrides the annualized cash interest rate used on subsequent `step` calls.
     pub fn set_cash_rate_annual(&mut self, rate: f64) -> Result<(), TauError> {
         if !rate.is_finite() {
@@ -113,11 +124,29 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         &mut self,
         orders: &[Order],
         snapshot: &MarketSnapshot,
+        allowed_assets: &[bool],
     ) -> Result<(), TauError> {
-        if !orders.is_empty() {
-            let fills = self.broker.submit_orders(orders, snapshot)?;
+        let executable: Vec<Order> = orders
+            .iter()
+            .filter(|order| {
+                allowed_assets
+                    .get(order.asset_idx)
+                    .copied()
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        if !executable.is_empty() {
+            let fills = self.broker.submit_orders(&executable, snapshot)?;
             for fill in &fills {
-                self.session.apply_fill(fill)?;
+                let reference = snapshot.prices.get(fill.asset_idx).copied().ok_or(
+                    TauError::DimensionMismatch {
+                        expected: snapshot.prices.len(),
+                        actual: fill.asset_idx + 1,
+                    },
+                )?;
+                self.session
+                    .apply_fill_deferred_with_reference(fill, reference)?;
             }
         }
         Ok(())
@@ -154,28 +183,65 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
             self.config.short_borrow_bps_annual,
             self.config.bars_per_year,
         )?;
-        self.session.update_market(&snapshot)?;
+        self.session.begin_market_bar(&snapshot, ctx)?;
+        let mut allowed_assets: Vec<bool> = snapshot
+            .prices
+            .iter()
+            .map(|price| price.is_finite())
+            .collect();
+        if let Some(mask) = ctx.tradable_mask {
+            if mask.len() != allowed_assets.len() {
+                return Err(TauError::DimensionMismatch {
+                    expected: allowed_assets.len(),
+                    actual: mask.len(),
+                });
+            }
+            for (allowed, &tradable) in allowed_assets.iter_mut().zip(mask) {
+                *allowed &= tradable;
+            }
+        }
 
         while let Some((exec_bar, _)) = self.pending_orders.front() {
             if *exec_bar > current_bar {
                 break;
             }
             if let Some((_, queued)) = self.pending_orders.pop_front() {
-                self.execute_orders(&queued, &snapshot)?;
+                if queued.iter().any(|order| {
+                    !allowed_assets
+                        .get(order.asset_idx)
+                        .copied()
+                        .unwrap_or(false)
+                }) {
+                    self.pending_orders.push_front((current_bar + 1, queued));
+                    break;
+                }
+                self.execute_orders(&queued, &snapshot, &allowed_assets)?;
             }
         }
 
+        let was_latched = self.session.kill_switch_latched();
         let orders = self
             .session
             .orders_for_current_bar(&snapshot, external_z, ctx)?;
+        let is_latched = self.session.kill_switch_latched();
+        if !was_latched && is_latched {
+            // Orders created before the kill switch must not re-open the portfolio
+            // after its flatten order executes.
+            self.pending_orders.clear();
+        }
         if !orders.is_empty() {
-            if self.config.execution_delay_bars == 0 {
-                self.execute_orders(&orders, &snapshot)?;
-            } else {
-                self.pending_orders
-                    .push_back((current_bar + self.config.execution_delay_bars, orders));
+            let flatten_already_pending = is_latched && !self.pending_orders.is_empty();
+            if !flatten_already_pending {
+                if self.config.execution_delay_bars == 0 {
+                    self.execute_orders(&orders, &snapshot, &allowed_assets)?;
+                } else {
+                    self.pending_orders
+                        .push_back((current_bar + self.config.execution_delay_bars, orders));
+                }
             }
         }
+
+        self.session.finish_market_bar();
 
         Ok(true)
     }

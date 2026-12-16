@@ -177,15 +177,15 @@ impl AlphaSignal for ShortTermReversion {
     }
 
     fn score(&self, history: &PriceHistory) -> Vec<f64> {
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n <= self.lookback {
                     return 0.0;
                 }
-                -(s[n - 1] / s[n - 1 - self.lookback]).ln()
+                -(history.price(asset, n - 1).unwrap()
+                    / history.price(asset, n - 1 - self.lookback).unwrap())
+                .ln()
             })
             .collect()
     }
@@ -215,23 +215,26 @@ impl AlphaSignal for VolAdjustedZScore {
     }
 
     fn score(&self, history: &PriceHistory) -> Vec<f64> {
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n < self.window {
                     return 0.0;
                 }
                 let start = n - self.window;
-                let mean = (start..n).map(|i| s[i]).sum::<f64>() / self.window as f64;
-                let var = (start..n).map(|i| (s[i] - mean).powi(2)).sum::<f64>()
+                let mean = (start..n)
+                    .map(|i| history.price(asset, i).unwrap())
+                    .sum::<f64>()
+                    / self.window as f64;
+                let var = (start..n)
+                    .map(|i| (history.price(asset, i).unwrap() - mean).powi(2))
+                    .sum::<f64>()
                     / (self.window as f64 - 1.0);
                 let std = var.sqrt();
                 if std < 1e-12 {
                     0.0
                 } else {
-                    -(s[n - 1] - mean) / std
+                    -(history.price(asset, n - 1).unwrap() - mean) / std
                 }
             })
             .collect()
@@ -264,15 +267,15 @@ impl AlphaSignal for MediumTermDrift {
     }
 
     fn score(&self, history: &PriceHistory) -> Vec<f64> {
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n <= self.lookback {
                     return 0.0;
                 }
-                (s[n - 1] / s[n - 1 - self.lookback]).ln()
+                (history.price(asset, n - 1).unwrap()
+                    / history.price(asset, n - 1 - self.lookback).unwrap())
+                .ln()
             })
             .collect()
     }
@@ -309,15 +312,15 @@ impl AlphaSignal for SkipMonthMomentum {
     }
 
     fn score(&self, history: &PriceHistory) -> Vec<f64> {
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n <= self.lookback {
                     return 0.0;
                 }
-                (s[n - 1 - self.skip] / s[n - 1 - self.lookback]).ln()
+                (history.price(asset, n - 1 - self.skip).unwrap()
+                    / history.price(asset, n - 1 - self.lookback).unwrap())
+                .ln()
             })
             .collect()
     }
@@ -352,26 +355,25 @@ impl AlphaSignal for VolScaledMomentum {
 
     fn score(&self, history: &PriceHistory) -> Vec<f64> {
         let count = self.lookback - self.skip;
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n <= self.lookback {
                     return 0.0;
                 }
                 let start = n - self.lookback;
                 let end = n - self.skip;
                 let mut sum = 0.0;
-                let mut rets = Vec::with_capacity(count);
+                let mut sum_sq = 0.0;
                 for i in start..end {
-                    let r = (s[i] / s[i - 1]).ln();
+                    let r = (history.price(asset, i).unwrap()
+                        / history.price(asset, i - 1).unwrap())
+                    .ln();
                     sum += r;
-                    rets.push(r);
+                    sum_sq += r * r;
                 }
                 let mean = sum / count as f64;
-                let var =
-                    rets.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (count as f64 - 1.0);
+                let var = ((sum_sq - sum * sum / count as f64) / (count as f64 - 1.0)).max(0.0);
                 let std = var.sqrt();
                 if std < 1e-12 {
                     0.0

@@ -1,7 +1,7 @@
 use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use tau_core::vol::{fit_svi_slice, implied_vol as core_iv, OptionKind, SmileQuote};
+use tau_core::vol::{OptionKind, SmileQuote, fit_svi_slice, implied_vol as core_iv};
 
 use crate::common::to_py_err;
 

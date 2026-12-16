@@ -35,16 +35,17 @@ impl RiskModel for DiagonalVolModel {
     }
 
     fn volatilities(&self, history: &PriceHistory) -> Vec<f64> {
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n <= self.window {
                     return self.floor;
                 }
                 let rets: Vec<f64> = (n - self.window..n)
-                    .map(|i| (s[i] / s[i - 1]).ln())
+                    .map(|i| {
+                        (history.price(asset, i).unwrap() / history.price(asset, i - 1).unwrap())
+                            .ln()
+                    })
                     .collect();
                 let mean = rets.iter().sum::<f64>() / rets.len() as f64;
                 let var = rets.iter().map(|r| (r - mean).powi(2)).sum::<f64>()
@@ -104,11 +105,9 @@ impl RiskModel for EwmaVolModel {
     }
 
     fn volatilities(&self, history: &PriceHistory) -> Vec<f64> {
-        history
-            .series()
-            .iter()
-            .map(|s| {
-                let n = s.len();
+        let n = history.len();
+        (0..history.asset_count())
+            .map(|asset| {
                 if n <= self.window {
                     return self.floor;
                 }
@@ -117,7 +116,9 @@ impl RiskModel for EwmaVolModel {
                 let mut v_sum = 0.0;
                 for offset in 0..self.window {
                     let i = n - 1 - offset;
-                    let r = (s[i] / s[i - 1]).ln();
+                    let r = (history.price(asset, i).unwrap()
+                        / history.price(asset, i - 1).unwrap())
+                    .ln();
                     v_sum += weight * r * r;
                     w_sum += weight;
                     weight *= self.decay;

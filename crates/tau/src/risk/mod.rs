@@ -3,7 +3,7 @@ use crate::error::TauError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KillSwitchMode {
-    /// Emit zero target weights to liquidate positions back to cash.
+    /// Permanently latch zero target weights after a drawdown breach.
     Flatten,
     /// Abort engine execution immediately with TauError::RiskBreach.
     Halt,

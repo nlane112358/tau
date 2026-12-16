@@ -82,7 +82,7 @@ The notebooks are organized around the task:
 - [`survivorship_audit.ipynb`](notebooks/survivorship_audit.ipynb) examines historical S&P 500 membership and data coverage.
 - [`paper_trading.ipynb`](notebooks/paper_trading.ipynb) walks through a live session and a replaceable broker adapter.
 
-The reusable data, factor, and reporting code for the research notebook lives in [`examples/research`](crates/tau-py/examples/research/).
+The reusable data, factor, and reporting code for the research notebook lives in [`notebooks/research`](notebooks/research/). The paper-trading adapter scaffold is in [`notebooks/paper_trade.py`](notebooks/paper_trade.py).
 
 ## Architecture
 

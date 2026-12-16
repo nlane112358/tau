@@ -496,6 +496,7 @@ fn rebalance_context_enforces_sector_beta_tc_and_vol_target() {
         neutral_exposures: Some(&exp_rows),
         neutral_groups: Some(&groups),
         target_bar_vol: Some(target_bar_vol),
+        ..Default::default()
     };
     let w = opt
         .rebalance_with_context(&z, &history, &vec![0.0; n], &ctx)

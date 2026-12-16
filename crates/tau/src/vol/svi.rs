@@ -259,8 +259,8 @@ fn solve_inner_linear(
     }
 
     // Tiny ridge for numerical stability on sparse slices.
-    for i in 0..3 {
-        ata[i][i] += 1e-10;
+    for (i, row) in ata.iter_mut().enumerate() {
+        row[i] += 1e-10;
     }
 
     let [c0, c1, c2] = solve_3x3(ata, atb);

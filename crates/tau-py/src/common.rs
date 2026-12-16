@@ -1,7 +1,5 @@
-use std::collections::VecDeque;
-
-use numpy::ndarray::Axis;
 use numpy::PyReadonlyArrayDyn;
+use numpy::ndarray::Axis;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tau_core::prelude::*;
@@ -18,17 +16,50 @@ pub(super) fn to_py_err(error: TauError) -> PyErr {
     }
 }
 
+pub(super) struct FlatMatrix {
+    pub(super) rows: usize,
+    pub(super) cols: usize,
+    pub(super) data: Vec<f64>,
+}
+
+impl FlatMatrix {
+    pub(super) fn row(&self, row: usize) -> &[f64] {
+        let start = row * self.cols;
+        &self.data[start..start + self.cols]
+    }
+}
+
 pub(super) struct VecFeed {
-    pub(super) snapshots: VecDeque<MarketSnapshot>,
+    pub(super) timestamps: Vec<i64>,
+    pub(super) prices: FlatMatrix,
+    next_row: usize,
+}
+
+impl VecFeed {
+    pub(super) fn new(timestamps: Vec<i64>, prices: FlatMatrix) -> Self {
+        Self {
+            timestamps,
+            prices,
+            next_row: 0,
+        }
+    }
 }
 
 impl DataFeed for VecFeed {
     fn next_snapshot(&mut self) -> Result<Option<MarketSnapshot>, TauError> {
-        Ok(self.snapshots.pop_front())
+        if self.next_row >= self.timestamps.len() {
+            return Ok(None);
+        }
+        let row = self.next_row;
+        self.next_row += 1;
+        Ok(Some(MarketSnapshot {
+            ts_ns: self.timestamps[row],
+            prices: self.prices.row(row).to_vec(),
+        }))
     }
 }
 
-pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<Vec<Vec<f64>>> {
+pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<FlatMatrix> {
     let values = prices.as_array();
     let dimensions = values.ndim();
     if dimensions != 1 && dimensions != 2 {
@@ -48,7 +79,7 @@ pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<
         ));
     }
 
-    let mut rows = Vec::with_capacity(bar_count);
+    let mut data = Vec::with_capacity(bar_count * asset_count);
     if dimensions == 1 {
         for (bar, &price) in values.iter().enumerate() {
             if !price.is_finite() || price <= 0.0 {
@@ -56,22 +87,25 @@ pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<
                     "price at bar {bar}, asset 0 must be finite and positive"
                 )));
             }
-            rows.push(vec![price]);
+            data.push(price);
         }
     } else {
         for bar in 0..bar_count {
             let row = values.index_axis(Axis(0), bar);
-            let mut row_prices = Vec::with_capacity(asset_count);
             for (asset, &price) in row.iter().enumerate() {
                 if !price.is_finite() || price <= 0.0 {
                     return Err(PyValueError::new_err(format!(
                         "price at bar {bar}, asset {asset} must be finite and positive"
                     )));
                 }
-                row_prices.push(price);
+                data.push(price);
             }
-            rows.push(row_prices);
         }
     }
-    Ok(rows)
+
+    Ok(FlatMatrix {
+        rows: bar_count,
+        cols: asset_count,
+        data,
+    })
 }

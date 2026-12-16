@@ -174,6 +174,7 @@ impl PyLiveSession {
             neutral_exposures: beta_storage.as_ref().map(|rows| rows.as_slice()),
             neutral_groups: self.neutral_groups.as_deref(),
             target_bar_vol: self.target_bar_vol,
+            ..Default::default()
         };
         let orders = self
             .session

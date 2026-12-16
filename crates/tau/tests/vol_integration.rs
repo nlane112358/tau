@@ -1,5 +1,6 @@
 use std::f64::consts::PI;
 
+use proptest::prelude::*;
 use tau::vol::*;
 
 #[test]
@@ -84,6 +85,50 @@ fn svi_fitter_recovers_arbitrage_free_equity_skew() {
         report.min_g_score
     );
     assert!(report.rmse_vol < 0.001, "rmse_vol = {}", report.rmse_vol);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 32,
+        .. ProptestConfig::default()
+    })]
+
+    #[test]
+    fn fitted_svi_slices_respect_static_no_arbitrage_bounds(
+        a in 0.025f64..0.055,
+        b in 0.003f64..0.035,
+        rho in -0.7f64..0.7,
+        m in -0.04f64..0.04,
+        sigma in 0.1f64..0.25,
+        t_years in 0.5f64..1.0,
+    ) {
+        let forward = 100.0;
+        let source = SviSlice { a, b, rho, m, sigma, t_years };
+        let log_moneyness: [f64; 7] = [-0.8, -0.5, -0.25, 0.0, 0.25, 0.5, 0.8];
+        let quotes: Vec<SmileQuote> = log_moneyness
+            .iter()
+            .map(|&k| SmileQuote {
+                strike: forward * k.exp(),
+                iv: source.implied_vol(k),
+                weight: 1.0,
+            })
+            .collect();
+
+        let report = fit_svi_slice(&quotes, forward, t_years).unwrap();
+        let fitted = report.slice;
+        prop_assert!(fitted.a.is_finite() && fitted.b.is_finite());
+        prop_assert!(fitted.rho.is_finite() && fitted.m.is_finite());
+        prop_assert!(fitted.sigma.is_finite() && fitted.sigma > 0.0);
+        prop_assert!(fitted.b >= 0.0);
+        prop_assert!(fitted.rho > -1.0 && fitted.rho < 1.0);
+        prop_assert!(fitted.b * (1.0 + fitted.rho.abs()) <= 2.0 + 1e-12);
+
+        let minimum_variance = fitted.a
+            + fitted.b * fitted.sigma * (1.0 - fitted.rho * fitted.rho).sqrt();
+        prop_assert!(minimum_variance > 0.0);
+        prop_assert!(report.min_g_score >= -1e-10);
+        prop_assert!(report.butterfly_arb_free);
+    }
 }
 
 #[test]

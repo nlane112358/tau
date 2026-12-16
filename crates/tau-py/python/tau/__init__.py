@@ -148,12 +148,12 @@ class BacktestResult:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._native, name)
 
-    def to_frame(self) -> Any:
-        """Return NAV, return, and drawdown curves indexed by result timestamps."""
+    def to_pandas(self) -> Any:
+        """Return NAV, return, and drawdown curves in a timestamp-indexed DataFrame."""
         try:
             import pandas as pd
         except ImportError as error:
-            raise ImportError("BacktestResult.to_frame() requires pandas") from error
+            raise ImportError("BacktestResult.to_pandas() requires pandas") from error
         index = pd.to_datetime(self.timestamps, unit="ns", utc=True)
         return pd.DataFrame(
             {
@@ -162,6 +162,27 @@ class BacktestResult:
                 "drawdown": self.drawdown_curve(),
             },
             index=index,
+        )
+
+    def to_frame(self) -> Any:
+        """Backward-compatible alias for :meth:`to_pandas`."""
+        return self.to_pandas()
+
+    def to_polars(self) -> Any:
+        """Return NAV, return, and drawdown curves in a Polars DataFrame."""
+        try:
+            import polars as pl
+        except ImportError as error:
+            raise ImportError("BacktestResult.to_polars() requires polars") from error
+        timestamps = pl.Series("timestamp", np.asarray(self.timestamps, dtype=np.int64))
+        timestamps = timestamps.cast(pl.Datetime("ns", "UTC"))
+        return pl.DataFrame(
+            [
+                timestamps,
+                pl.Series("nav", self.nav_curve()),
+                pl.Series("return", self.return_curve()),
+                pl.Series("drawdown", self.drawdown_curve()),
+            ]
         )
 
     def weights_frame(self) -> Any:

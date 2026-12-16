@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use numpy::ndarray::Axis;
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArrayDyn};
@@ -6,7 +6,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use tau_core::prelude::*;
 
-use crate::common::{rows_from_numpy, to_py_err, VecFeed};
+use crate::common::{FlatMatrix, VecFeed, rows_from_numpy, to_py_err};
 use crate::config::{PyOptimiserConfig, PyRiskConfig, PySignalSet, PyStrategyConfig};
 use crate::results::PyBacktestResult;
 
@@ -133,8 +133,9 @@ impl PyPortfolioConstraints {
 struct SimBroker {
     slippage_bps: f64,
     commission_bps: f64,
-    exec_prices: Option<HashMap<i64, Vec<f64>>>,
-    exec_slippage: Option<HashMap<i64, Vec<f64>>>,
+    timestamp_rows: Option<HashMap<i64, usize>>,
+    exec_prices: Option<FlatMatrix>,
+    exec_slippage: Option<FlatMatrix>,
 }
 
 impl Broker for SimBroker {
@@ -145,16 +146,20 @@ impl Broker for SimBroker {
     ) -> Result<Vec<Fill>, TauError> {
         let default_slippage = self.slippage_bps * 1e-4;
         let commission = self.commission_bps * 1e-4;
+        let row_idx = self
+            .timestamp_rows
+            .as_ref()
+            .and_then(|rows| rows.get(&snapshot.ts_ns).copied());
         let ref_prices = self
             .exec_prices
             .as_ref()
-            .and_then(|map| map.get(&snapshot.ts_ns))
-            .map_or(snapshot.prices.as_slice(), Vec::as_slice);
+            .map_or(snapshot.prices.as_slice(), |matrix| {
+                matrix.row(row_idx.expect("execution price row index is present"))
+            });
         let slip_row = self
             .exec_slippage
             .as_ref()
-            .and_then(|map| map.get(&snapshot.ts_ns))
-            .map(Vec::as_slice);
+            .map(|matrix| matrix.row(row_idx.expect("slippage row index is present")));
         Ok(orders
             .iter()
             .map(|order| {
@@ -183,7 +188,7 @@ fn validate_matrix(
     asset_count: usize,
     min_val: Option<f64>,
     max_excl: Option<f64>,
-) -> PyResult<Vec<Vec<f64>>> {
+) -> PyResult<FlatMatrix> {
     let view = arr.as_array();
     if view.shape() != [bar_count, asset_count] {
         return Err(PyValueError::new_err(format!(
@@ -191,10 +196,9 @@ fn validate_matrix(
             view.shape()
         )));
     }
-    let mut out = Vec::with_capacity(bar_count);
+    let mut data = Vec::with_capacity(bar_count * asset_count);
     for bar in 0..bar_count {
         let row = view.index_axis(Axis(0), bar);
-        let mut vals = Vec::with_capacity(asset_count);
         for (asset, &v) in row.iter().enumerate() {
             if !v.is_finite()
                 || min_val.is_some_and(|lo| v < lo)
@@ -204,11 +208,14 @@ fn validate_matrix(
                     "{name}[{bar}, {asset}] is invalid: {v}"
                 )));
             }
-            vals.push(v);
+            data.push(v);
         }
-        out.push(vals);
     }
-    Ok(out)
+    Ok(FlatMatrix {
+        rows: bar_count,
+        cols: asset_count,
+        data,
+    })
 }
 
 #[pyfunction]
@@ -265,8 +272,8 @@ pub(super) fn run_backtest_arrays(
     target_vol_annual: Option<f64>,
 ) -> PyResult<PyBacktestResult> {
     let rows = rows_from_numpy(&prices)?;
-    let bar_count = rows.len();
-    let asset_count = rows[0].len();
+    let bar_count = rows.rows;
+    let asset_count = rows.cols;
     let ts_vec: Vec<i64> = timestamps.as_array().iter().copied().collect();
     let result_timestamps = ts_vec.clone();
     let result_symbols = symbols.clone();
@@ -319,9 +326,9 @@ pub(super) fn run_backtest_arrays(
         None => None,
     };
 
-    let exec_map: Option<HashMap<i64, Vec<f64>>> = match execution_prices {
+    let exec_prices = match execution_prices {
         Some(arr) => {
-            let mat = validate_matrix(
+            let matrix = validate_matrix(
                 "execution_prices",
                 arr,
                 bar_count,
@@ -329,22 +336,14 @@ pub(super) fn run_backtest_arrays(
                 Some(f64::MIN_POSITIVE),
                 None,
             )?;
-            let mut map = HashMap::with_capacity(bar_count);
-            for (&ts_ns, vals) in ts_vec.iter().zip(mat) {
-                if map.insert(ts_ns, vals).is_some() {
-                    return Err(PyValueError::new_err(
-                        "timestamps must be unique when execution_prices is provided",
-                    ));
-                }
-            }
-            Some(map)
+            Some(matrix)
         }
         None => None,
     };
 
-    let slip_map: Option<HashMap<i64, Vec<f64>>> = match slippage_bps_matrix {
+    let exec_slippage = match slippage_bps_matrix {
         Some(arr) => {
-            let mat = validate_matrix(
+            let matrix = validate_matrix(
                 "slippage_bps_matrix",
                 arr,
                 bar_count,
@@ -352,17 +351,23 @@ pub(super) fn run_backtest_arrays(
                 Some(0.0),
                 Some(10_000.0),
             )?;
-            let mut map = HashMap::with_capacity(bar_count);
-            for (&ts_ns, vals) in ts_vec.iter().zip(mat) {
-                if map.insert(ts_ns, vals).is_some() {
-                    return Err(PyValueError::new_err(
-                        "timestamps must be unique when slippage_bps_matrix is provided",
-                    ));
-                }
-            }
-            Some(map)
+            Some(matrix)
         }
         None => None,
+    };
+
+    let timestamp_rows = if exec_prices.is_some() || exec_slippage.is_some() {
+        let mut rows = HashMap::with_capacity(bar_count);
+        for (row, &ts_ns) in ts_vec.iter().enumerate() {
+            if rows.insert(ts_ns, row).is_some() {
+                return Err(PyValueError::new_err(
+                    "timestamps must be unique when execution price matrices are provided",
+                ));
+            }
+        }
+        Some(rows)
+    } else {
+        None
     };
 
     if let Some(groups) = &neutral_groups {
@@ -401,11 +406,6 @@ pub(super) fn run_backtest_arrays(
         None => None,
     };
 
-    let snapshots: VecDeque<MarketSnapshot> = ts_vec
-        .into_iter()
-        .zip(rows)
-        .map(|(ts_ns, prices)| MarketSnapshot { ts_ns, prices })
-        .collect();
     drop(timestamps);
     drop(prices);
 
@@ -465,12 +465,12 @@ pub(super) fn run_backtest_arrays(
         execution_delay_bars,
         cash_rate_annual,
         short_borrow_bps_annual,
-        exec_map.is_some(),
+        exec_prices.is_some(),
         cash_rate_vec.is_some(),
         tc_rows.is_some(),
-        slip_map.is_some(),
+        exec_slippage.is_some(),
         neutral_groups,
-        beta_rows.as_ref().map_or(0, Vec::len),
+        beta_rows.as_ref().map_or(0, |matrix| matrix.rows),
         target_vol_annual,
         ext_rows.is_some(),
     );
@@ -480,12 +480,13 @@ pub(super) fn run_backtest_arrays(
 
     let (stats, nav_curve, drawdown_curve, returns, weights, flatten_events) = py
         .detach(move || -> Result<_, TauError> {
-            let feed = VecFeed { snapshots };
+            let feed = VecFeed::new(ts_vec, rows);
             let broker = SimBroker {
                 slippage_bps,
                 commission_bps,
-                exec_prices: exec_map,
-                exec_slippage: slip_map,
+                timestamp_rows,
+                exec_prices,
+                exec_slippage,
             };
             let mut engine = TradingEngine::new(
                 feed,
@@ -500,7 +501,7 @@ pub(super) fn run_backtest_arrays(
             let mut nav_curve = Vec::with_capacity(bar_count);
             let mut drawdown_curve = Vec::with_capacity(bar_count);
             let mut returns = Vec::with_capacity(bar_count);
-            let mut weights = Vec::with_capacity(bar_count);
+            let mut weights = Vec::with_capacity(bar_count * asset_count);
             let mut previous_nav = starting_cash;
             let mut bar = 0usize;
             loop {
@@ -511,25 +512,16 @@ pub(super) fn run_backtest_arrays(
                 }
                 let exp_storage: Option<[Vec<f64>; 1]> = beta_rows
                     .as_ref()
-                    .and_then(|rows| rows.get(bar))
-                    .cloned()
+                    .map(|rows| rows.row(bar).to_vec())
                     .map(|row| [row]);
                 let ctx = RebalanceContext {
-                    tc_bps: tc_rows
-                        .as_ref()
-                        .and_then(|rows| rows.get(bar))
-                        .map(Vec::as_slice),
+                    tc_bps: tc_rows.as_ref().map(|rows| rows.row(bar)),
                     neutral_exposures: exp_storage.as_ref().map(|rows| rows.as_slice()),
                     neutral_groups: neutral_groups.as_deref(),
                     target_bar_vol,
+                    ..Default::default()
                 };
-                if !engine.step_with_context(
-                    ext_rows
-                        .as_ref()
-                        .and_then(|rows| rows.get(bar))
-                        .map(Vec::as_slice),
-                    &ctx,
-                )? {
+                if !engine.step_with_context(ext_rows.as_ref().map(|rows| rows.row(bar)), &ctx)? {
                     break;
                 }
                 bar += 1;
@@ -538,7 +530,7 @@ pub(super) fn run_backtest_arrays(
                 nav_curve.push(nav);
                 returns.push(nav / previous_nav - 1.0);
                 drawdown_curve.push(portfolio.current_drawdown());
-                weights.push(portfolio.current_weights());
+                weights.extend_from_slice(&portfolio.current_weights());
                 previous_nav = nav;
             }
 
@@ -562,6 +554,8 @@ pub(super) fn run_backtest_arrays(
         drawdown_curve,
         returns,
         weights,
+        weight_rows: bar_count,
+        weight_cols: asset_count,
         timestamps: result_timestamps,
         symbols: result_symbols,
         config_snapshot,

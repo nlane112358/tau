@@ -10,7 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use backtest::{
-    run_backtest, run_backtest_arrays, PyExecutionConfig, PyMarketData, PyPortfolioConstraints,
+    PyExecutionConfig, PyMarketData, PyPortfolioConstraints, run_backtest, run_backtest_arrays,
 };
 use config::{
     PyKillSwitchMode, PyOptimiserConfig, PyRiskConfig, PySide, PySignalSet, PyStrategyConfig,

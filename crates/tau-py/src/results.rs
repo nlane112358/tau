@@ -1,3 +1,4 @@
+use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -73,7 +74,9 @@ pub(super) struct PyBacktestResult {
     pub(super) nav_curve: Vec<f64>,
     pub(super) drawdown_curve: Vec<f64>,
     pub(super) returns: Vec<f64>,
-    pub(super) weights: Vec<Vec<f64>>,
+    pub(super) weights: Vec<f64>,
+    pub(super) weight_rows: usize,
+    pub(super) weight_cols: usize,
     pub(super) timestamps: Vec<i64>,
     pub(super) symbols: Vec<String>,
     pub(super) config_snapshot: String,
@@ -119,8 +122,10 @@ impl PyBacktestResult {
     }
 
     fn weights<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        PyArray2::from_vec2(py, &self.weights)
-            .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+        let array =
+            Array2::from_shape_vec((self.weight_rows, self.weight_cols), self.weights.clone())
+                .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+        Ok(PyArray2::from_owned_array(py, array))
     }
 
     fn __repr__(&self) -> String {
