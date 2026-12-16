@@ -714,6 +714,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tau-features"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tau",
+]
+
+[[package]]
 name = "tau-py"
 version = "0.1.0"
 dependencies = [
@@ -729,6 +738,7 @@ name = "tau-synthetic"
 version = "0.1.0"
 dependencies = [
  "tau",
+ "tau-features",
 ]
 
 [[package]]

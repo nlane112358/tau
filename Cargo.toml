@@ -4,6 +4,7 @@ members = [
     "crates/tau-py",
     "crates/tau-bench",
     "crates/tau-synthetic",
+    "crates/tau-features",
 ]
 default-members = ["crates/tau", "crates/tau-py"]
 resolver = "2"

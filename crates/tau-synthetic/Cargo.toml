@@ -13,3 +13,6 @@ data-json = ["tau/data-json"]
 [[example]]
 name = "data_replay"
 required-features = ["data-json"]
+
+[dev-dependencies]
+tau-features = { path = "../tau-features" }

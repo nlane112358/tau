@@ -179,3 +179,10 @@ See [Generic event-driven options runtime](docs/runtime.md) for compile-time bac
 ### Canonical market data backends
 
 See [Market data backends](docs/data-backends.md) for streaming ingestion, receipt-time storage queries, incremental options-chain reconstruction and synthetic event replay.
+
+### Native causal feature datasets
+
+`tau-features` extracts the same observable features from synthetic and replayed
+options markets. Offline forward-variance labels and training-only normalisation
+are kept separate from live inference. See [features documentation](docs/features.md)
+for semantics, split rules, example commands and deployment compatibility checks.
