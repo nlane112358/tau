@@ -10,6 +10,7 @@ pub use session::{Execution, Limits, OptionsSession, Portfolio, Report};
 use crate::vol::OptionKind;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Contract {
     pub id: u64,
     pub strike: f64,
@@ -19,6 +20,7 @@ pub struct Contract {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Quote {
     pub contract: Contract,
     pub bid: f64,
@@ -34,6 +36,7 @@ impl Quote {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Settlement {
     pub contract: Contract,
     /// Official cash payoff per index point, not necessarily computed from current spot.
@@ -41,6 +44,7 @@ pub struct Settlement {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Frame {
     pub ts_ns: i64,
     pub spot: f64,
@@ -51,6 +55,7 @@ pub struct Frame {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Leg {
     pub contract_id: u64,
     /// Signed number of contracts to trade, not target holdings.
@@ -58,6 +63,7 @@ pub struct Leg {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Basket {
     pub legs: Vec<Leg>,
     /// Signed units of a hypothetical tradable spot hedge (not futures contracts).
@@ -65,6 +71,7 @@ pub struct Basket {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Fill {
     pub leg: Leg,
     pub price: f64,
@@ -73,6 +80,7 @@ pub struct Fill {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Outcome {
     NoOrder,
     Filled {

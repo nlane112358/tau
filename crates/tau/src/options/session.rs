@@ -3,6 +3,7 @@ use crate::error::TauError;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Execution {
     pub fee_per_contract: f64,
     pub hedge_half_spread_bps: f64,
@@ -16,6 +17,7 @@ impl Default for Execution {
 
 /// Research guardrails, NOT exchange or broker margin requirements.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Limits {
     pub max_gross_contracts: u64,
     pub max_short_contracts: u64,
@@ -34,7 +36,8 @@ impl Default for Limits {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Portfolio {
     cash: f64,
     hedge_units: f64,
@@ -47,7 +50,8 @@ impl Portfolio {
     pub fn positions(&self) -> &BTreeMap<u64, i32> { &self.positions }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Report {
     pub ts_ns: i64,
     pub cash: f64,

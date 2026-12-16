@@ -3,6 +3,7 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 use crate::error::TauError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum OptionKind {
     Call,
     Put,

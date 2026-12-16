@@ -171,3 +171,7 @@ The core Rust suite is run with `cargo test -p tau`. CI checks formatting, linti
 ## Native performance benchmarks
 
 Build and run the offline core benchmarks with `cargo build --release -p tau-bench` and `target/release/tau-bench`. See the [benchmarking guide](docs/benchmarking.md) for workloads, reports, and regression comparisons.
+
+### Event-driven options runtime
+
+See [Generic event-driven options runtime](docs/runtime.md) for compile-time backend composition, causal replay, risk checks and event journaling.

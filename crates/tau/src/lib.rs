@@ -4,6 +4,7 @@ pub mod error;
 pub mod options;
 pub mod optimiser;
 pub mod risk;
+pub mod runtime;
 pub mod signals;
 pub mod vol;
 

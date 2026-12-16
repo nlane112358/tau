@@ -7,9 +7,11 @@ rust-version.workspace = true
 [dependencies]
 rayon = "1.10"
 serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true, features = ["float_roundtrip"] }
 
 [features]
 serde = ["dep:serde"]
+journal-json = ["serde", "dep:serde_json"]
 
 [dev-dependencies]
 proptest = "1.6"
