@@ -30,21 +30,35 @@ fn calculate_price_features(prices: FlatMatrix, window: usize) -> PriceFeatures 
     let mut realised_volatility = vec![0.0; bar_count * asset_count];
     let mut rolling_sum = vec![0.0; asset_count];
     let mut rolling_sum_sq = vec![0.0; asset_count];
+    let mut invalid_returns = vec![0usize; asset_count];
     for bar in 1..bar_count {
         let row = bar * asset_count;
         let outgoing_row = bar.saturating_sub(window) * asset_count;
         for asset in 0..asset_count {
             let value = log_returns[row + asset];
-            rolling_sum[asset] += value;
-            rolling_sum_sq[asset] += value * value;
-
-            if bar >= window {
-                let outgoing = log_returns[outgoing_row + asset];
-                rolling_sum[asset] -= outgoing;
-                rolling_sum_sq[asset] -= outgoing * outgoing;
+            if value.is_finite() {
+                rolling_sum[asset] += value;
+                rolling_sum_sq[asset] += value * value;
+            } else {
+                invalid_returns[asset] += 1;
             }
 
             if bar >= window {
+                let outgoing = log_returns[outgoing_row + asset];
+                if outgoing.is_finite() {
+                    rolling_sum[asset] -= outgoing;
+                    rolling_sum_sq[asset] -= outgoing * outgoing;
+                } else {
+                    invalid_returns[asset] -= 1;
+                }
+            }
+
+            if bar >= window {
+                if invalid_returns[asset] > 0 {
+                    momentum[row + asset] = f64::NAN;
+                    realised_volatility[row + asset] = f64::NAN;
+                    continue;
+                }
                 let count = window as f64;
                 let variance = ((rolling_sum_sq[asset]
                     - rolling_sum[asset] * rolling_sum[asset] / count)

@@ -41,6 +41,13 @@ impl RiskModel for DiagonalVolModel {
                 if n <= self.window {
                     return self.floor;
                 }
+                if (n - self.window - 1..n).any(|i| {
+                    history
+                        .price(asset, i)
+                        .is_none_or(|price| !price.is_finite() || price <= 0.0)
+                }) {
+                    return self.floor;
+                }
                 let rets: Vec<f64> = (n - self.window..n)
                     .map(|i| {
                         (history.price(asset, i).unwrap() / history.price(asset, i - 1).unwrap())
@@ -109,6 +116,13 @@ impl RiskModel for EwmaVolModel {
         (0..history.asset_count())
             .map(|asset| {
                 if n <= self.window {
+                    return self.floor;
+                }
+                if (n - self.window - 1..n).any(|i| {
+                    history
+                        .price(asset, i)
+                        .is_none_or(|price| !price.is_finite() || price <= 0.0)
+                }) {
                     return self.floor;
                 }
                 let mut weight = 1.0;

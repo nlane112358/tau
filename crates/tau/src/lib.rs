@@ -15,8 +15,9 @@ pub mod prelude {
     pub use crate::engine::{Broker, DataFeed, EngineConfig, TradingEngine, TradingSession};
     pub use crate::error::TauError;
     pub use crate::optimiser::{
-        DiagonalVolModel, EwmaVolModel, L1NeutralConfig, L1NeutralOptimiser, Optimiser,
-        RebalanceContext, RiskModel, ShrunkCovConfig, ShrunkCovOptimiser,
+        DiagonalVolModel, EwmaVolModel, FactorCovConfig, FactorCovOptimiser, FlatExposureMatrix,
+        L1NeutralConfig, L1NeutralOptimiser, Optimiser, RebalanceContext, RiskModel,
+        ShrunkCovConfig, ShrunkCovOptimiser,
     };
     pub use crate::risk::{KillSwitchMode, RiskDecision, RiskGuard, RiskLimits};
     pub use crate::signals::{

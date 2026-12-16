@@ -188,14 +188,16 @@ impl<O: Optimiser> TradingSession<O> {
                         ext.to_vec()
                     } else {
                         self.blender
-                            .score(&self.history)
+                            .score_with_mask(&self.history, ctx.tradable_mask)
                             .into_iter()
                             .zip(ext)
                             .map(|(a, &b)| a + b)
                             .collect()
                     }
                 }
-                None => self.blender.score(&self.history),
+                None => self
+                    .blender
+                    .score_with_mask(&self.history, ctx.tradable_mask),
             };
             let previous_weights = self.portfolio.current_weights();
             let proposed = self.optimiser.rebalance_with_context(
@@ -233,6 +235,15 @@ impl<O: Optimiser> TradingSession<O> {
 
     pub fn apply_fill(&mut self, fill: &Fill) -> Result<(), TauError> {
         self.portfolio.apply_fill(fill)
+    }
+
+    pub fn apply_fill_with_reference(
+        &mut self,
+        fill: &Fill,
+        reference_price: f64,
+    ) -> Result<(), TauError> {
+        self.portfolio
+            .apply_fill_with_reference(fill, reference_price)
     }
 
     pub(crate) fn apply_fill_deferred_with_reference(

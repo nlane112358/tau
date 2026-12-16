@@ -2,6 +2,32 @@ use std::ops::Index;
 
 use crate::error::TauError;
 
+#[cfg(feature = "serde")]
+mod nan_vec {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S>(values: &[f64], serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        values
+            .iter()
+            .map(|value| if value.is_nan() { None } else { Some(*value) })
+            .collect::<Vec<_>>()
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<f64>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Vec::<Option<f64>>::deserialize(deserializer)?
+            .into_iter()
+            .map(|value| value.unwrap_or(f64::NAN))
+            .collect())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct MarketSnapshot {
     pub ts_ns: i64,
@@ -16,6 +42,7 @@ pub struct PriceHistory {
     capacity: usize,
     len: usize,
     head: usize,
+    #[cfg_attr(feature = "serde", serde(with = "nan_vec"))]
     data: Vec<f64>,
 }
 
@@ -212,6 +239,7 @@ pub struct PortfolioState {
     starting_cash: f64,
     cash: f64,
     shares: Vec<f64>,
+    #[cfg_attr(feature = "serde", serde(with = "nan_vec"))]
     last_prices: Vec<f64>,
     peak_nav: f64,
     max_drawdown: f64,
@@ -293,6 +321,13 @@ impl PortfolioState {
         &self.shares
     }
 
+    pub fn last_price(&self, asset_idx: usize) -> Option<f64> {
+        self.last_prices
+            .get(asset_idx)
+            .copied()
+            .filter(|price| price.is_finite() && *price > 0.0)
+    }
+
     pub(crate) fn snapshot_is_valid(&self) -> bool {
         let n = self.symbols.len();
         n > 0
@@ -319,6 +354,9 @@ impl PortfolioState {
                 .all(|value| value.is_finite())
             && self.total_turnover.is_finite()
             && self.active_turnover.is_finite()
+            && self.active_bar_count <= self.bar_count
+            && self.total_commissions >= 0.0
+            && self.total_short_borrow >= 0.0
             && self.cash_rate_per_bar.is_finite()
             && self.total_fees.is_finite()
             && self.total_commissions.is_finite()
@@ -603,8 +641,7 @@ impl PortfolioState {
         Ok(())
     }
 
-    /// Applies one bar of cash interest (on positive cash) and short-borrow fee
-    /// (on the absolute market value of short positions).
+    /// Applies signed cash financing and short-borrow fee for one bar.
     pub fn apply_carry(
         &mut self,
         cash_rate_annual: f64,

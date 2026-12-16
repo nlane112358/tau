@@ -3,7 +3,7 @@ use crate::error::TauError;
 
 use super::{
     DiagonalVolModel, Optimiser, RebalanceContext, RiskModel, build_group_indices,
-    normalize_exposures, resolve_tc_vec, resolve_tradable_mask, solve_1d_l1,
+    normalize_exposures, resolve_market_tradability, resolve_tc_vec, solve_1d_l1,
     target_vol_by_risk_aversion, validate_target_vol,
 };
 
@@ -92,14 +92,9 @@ impl<R: RiskModel> Optimiser for L1NeutralOptimiser<R> {
 
         let tc_vec = resolve_tc_vec(n, self.config.tc_bps, ctx.tc_bps)?;
         let target_bar_vol = validate_target_vol(ctx.target_bar_vol)?;
-        let mut tradable = resolve_tradable_mask(n, ctx.tradable_mask)?;
-        for (i, series) in history.series().iter().enumerate() {
-            if series.back().is_some_and(|price| !price.is_finite()) {
-                tradable[i] = false;
-            }
-        }
+        let tradable = resolve_market_tradability(history, ctx.tradable_mask)?;
         let groups = build_group_indices(n, ctx.neutral_groups)?;
-        let exposures = normalize_exposures(n, ctx.neutral_exposures)?;
+        let exposures = normalize_exposures(n, ctx.neutral_exposures, ctx.flat_neutral_exposures)?;
 
         let vols = self.risk_model.volatilities(history);
         let alpha: Vec<f64> = (0..n)

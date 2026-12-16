@@ -8,6 +8,8 @@ pub struct RebalanceContext<'a> {
     pub tc_bps: Option<&'a [f64]>,
     /// Factor exposure rows (`M x N`) constrained to `row · w = 0` (e.g., rolling market beta).
     pub neutral_exposures: Option<&'a [Vec<f64>]>,
+    /// Row-major factor exposure matrix, used to avoid per-row allocations at FFI boundaries.
+    pub flat_neutral_exposures: Option<FlatExposureMatrix<'a>>,
     /// Per-asset group/sector IDs constrained to `sum_{i in g} w_i = 0` for each group `g`.
     pub neutral_groups: Option<&'a [usize]>,
     /// Target portfolio volatility per bar (e.g., `0.10 / 252.0_f64.sqrt()`).
@@ -15,6 +17,13 @@ pub struct RebalanceContext<'a> {
     /// Per-bar tradability flags. False assets are pinned to zero by the optimiser
     /// and cannot receive orders for that bar.
     pub tradable_mask: Option<&'a [bool]>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FlatExposureMatrix<'a> {
+    pub data: &'a [f64],
+    pub rows: usize,
+    pub cols: usize,
 }
 
 /// Maps composite alpha forecasts and current positions to target portfolio weights.
@@ -112,6 +121,25 @@ pub(super) fn resolve_tradable_mask(
         Some(mask) => Ok(mask.to_vec()),
         None => Ok(vec![true; n]),
     }
+}
+
+pub(super) fn resolve_market_tradability(
+    history: &PriceHistory,
+    mask: Option<&[bool]>,
+) -> Result<Vec<bool>, TauError> {
+    let n = history.asset_count();
+    let mut tradable = resolve_tradable_mask(n, mask)?;
+    for (i, series) in history.series().iter().enumerate() {
+        if series.back().is_some_and(|price| !price.is_finite()) {
+            if mask.is_some_and(|values| values[i]) {
+                return Err(TauError::InvalidMarketData(format!(
+                    "asset index {i} is marked tradable without a current price"
+                )));
+            }
+            tradable[i] = false;
+        }
+    }
+    Ok(tradable)
 }
 
 /// Re-solves the proximal portfolio objective at different risk-aversion values
@@ -293,8 +321,30 @@ pub(super) fn build_group_indices(
 pub(super) fn normalize_exposures(
     n: usize,
     neutral_exposures: Option<&[Vec<f64>]>,
+    flat_exposures: Option<FlatExposureMatrix<'_>>,
 ) -> Result<Vec<Vec<f64>>, TauError> {
-    let Some(rows) = neutral_exposures else {
+    if neutral_exposures.is_some() && flat_exposures.is_some() {
+        return Err(TauError::InvalidConfig(
+            "provide either nested or flat neutral exposures, not both".into(),
+        ));
+    }
+    let flat_rows;
+    let rows = if let Some(rows) = neutral_exposures {
+        rows
+    } else if let Some(matrix) = flat_exposures {
+        if matrix.cols != n || matrix.data.len() != matrix.rows.saturating_mul(matrix.cols) {
+            return Err(TauError::DimensionMismatch {
+                expected: matrix.rows.saturating_mul(n),
+                actual: matrix.data.len(),
+            });
+        }
+        flat_rows = matrix
+            .data
+            .chunks_exact(matrix.cols)
+            .map(<[f64]>::to_vec)
+            .collect::<Vec<_>>();
+        &flat_rows
+    } else {
         return Ok(Vec::new());
     };
     let mut out = Vec::with_capacity(rows.len());

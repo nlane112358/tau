@@ -29,6 +29,18 @@ impl FlatMatrix {
     }
 }
 
+pub(super) struct FlatMaskMatrix {
+    pub(super) cols: usize,
+    pub(super) data: Vec<bool>,
+}
+
+impl FlatMaskMatrix {
+    pub(super) fn row(&self, row: usize) -> &[bool] {
+        let start = row * self.cols;
+        &self.data[start..start + self.cols]
+    }
+}
+
 pub(super) struct VecFeed {
     pub(super) timestamps: Vec<i64>,
     pub(super) prices: FlatMatrix,
@@ -82,9 +94,9 @@ pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<
     let mut data = Vec::with_capacity(bar_count * asset_count);
     if dimensions == 1 {
         for (bar, &price) in values.iter().enumerate() {
-            if !price.is_finite() || price <= 0.0 {
+            if price.is_infinite() || (price.is_finite() && price <= 0.0) {
                 return Err(PyValueError::new_err(format!(
-                    "price at bar {bar}, asset 0 must be finite and positive"
+                    "price at bar {bar}, asset 0 must be positive or NaN"
                 )));
             }
             data.push(price);
@@ -93,9 +105,9 @@ pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<
         for bar in 0..bar_count {
             let row = values.index_axis(Axis(0), bar);
             for (asset, &price) in row.iter().enumerate() {
-                if !price.is_finite() || price <= 0.0 {
+                if price.is_infinite() || (price.is_finite() && price <= 0.0) {
                     return Err(PyValueError::new_err(format!(
-                        "price at bar {bar}, asset {asset} must be finite and positive"
+                        "price at bar {bar}, asset {asset} must be positive or NaN"
                     )));
                 }
                 data.push(price);
@@ -107,5 +119,24 @@ pub(super) fn rows_from_numpy(prices: &PyReadonlyArrayDyn<'_, f64>) -> PyResult<
         rows: bar_count,
         cols: asset_count,
         data,
+    })
+}
+
+pub(super) fn mask_matrix_from_numpy(
+    mask: &numpy::PyReadonlyArray2<'_, bool>,
+    rows: usize,
+    cols: usize,
+    name: &str,
+) -> PyResult<FlatMaskMatrix> {
+    let view = mask.as_array();
+    if view.shape() != [rows, cols] {
+        return Err(PyValueError::new_err(format!(
+            "{name} shape {:?} does not match ({rows}, {cols})",
+            view.shape()
+        )));
+    }
+    Ok(FlatMaskMatrix {
+        cols,
+        data: view.iter().copied().collect(),
     })
 }

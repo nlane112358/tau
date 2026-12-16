@@ -76,7 +76,13 @@ impl SignalBlender {
         if !self.cross_sectional {
             return raw
                 .iter()
-                .map(|&x| x.clamp(-self.z_clip, self.z_clip))
+                .map(|&x| {
+                    if x.is_finite() {
+                        x.clamp(-self.z_clip, self.z_clip)
+                    } else {
+                        0.0
+                    }
+                })
                 .collect();
         }
         if let Some(groups) = &self.group_ids {
@@ -88,16 +94,50 @@ impl SignalBlender {
     }
 
     pub fn score(&self, history: &PriceHistory) -> Vec<f64> {
+        self.score_with_mask(history, None)
+    }
+
+    pub fn score_with_mask(
+        &self,
+        history: &PriceHistory,
+        tradable_mask: Option<&[bool]>,
+    ) -> Vec<f64> {
         let n_assets = history.asset_count();
+        let latest = history.len().checked_sub(1);
+        let eligible: Vec<bool> = (0..n_assets)
+            .map(|asset| {
+                let has_price = latest
+                    .and_then(|bar| history.price(asset, bar))
+                    .is_some_and(|price| price.is_finite() && price > 0.0);
+                has_price
+                    && tradable_mask.is_none_or(|mask| mask.get(asset).copied().unwrap_or(false))
+            })
+            .collect();
+        if let Some(mask) = tradable_mask {
+            if mask.len() != n_assets {
+                return vec![0.0; n_assets];
+            }
+        }
         if self.signals.is_empty() {
             return vec![0.0; n_assets];
         }
 
-        let mut combined = vec![0.0; n_assets];
+        let mut combined = vec![f64::NAN; n_assets];
         for (weight, signal) in &self.signals {
-            let z = self.normalize(&signal.score(history));
+            let mut raw = signal.score(history);
             for i in 0..n_assets {
-                combined[i] += weight * z[i];
+                if !eligible[i] {
+                    raw[i] = f64::NAN;
+                }
+            }
+            let z = self.normalize(&raw);
+            for i in 0..n_assets {
+                if eligible[i] {
+                    if !combined[i].is_finite() {
+                        combined[i] = 0.0;
+                    }
+                    combined[i] += weight * z[i];
+                }
             }
         }
         self.normalize(&combined)
@@ -105,19 +145,34 @@ impl SignalBlender {
 }
 
 pub fn cross_sectional_zscore(raw: &[f64], clip: f64) -> Vec<f64> {
-    let n = raw.len() as f64;
+    let valid: Vec<f64> = raw.iter().copied().filter(|x| x.is_finite()).collect();
+    let n = valid.len() as f64;
     if n < 2.0 {
         return vec![0.0; raw.len()];
     }
-    let mean = raw.iter().sum::<f64>() / n;
-    let var = raw.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+    let mean = valid.iter().sum::<f64>() / n;
+    let var = valid.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
     let std = var.sqrt();
     if std < 1e-12 {
         return vec![0.0; raw.len()];
     }
     raw.iter()
-        .map(|&x| ((x - mean) / std).clamp(-clip, clip))
+        .map(|&x| {
+            if x.is_finite() {
+                ((x - mean) / std).clamp(-clip, clip)
+            } else {
+                0.0
+            }
+        })
         .collect()
+}
+
+fn has_finite_window(history: &PriceHistory, asset: usize, start: usize, end: usize) -> bool {
+    (start..end).all(|i| {
+        history
+            .price(asset, i)
+            .is_some_and(|price| price.is_finite() && price > 0.0)
+    })
 }
 
 /// Computes winsorized z-scores independently within each group ID.
@@ -183,6 +238,9 @@ impl AlphaSignal for ShortTermReversion {
                 if n <= self.lookback {
                     return 0.0;
                 }
+                if !has_finite_window(history, asset, n - self.lookback - 1, n) {
+                    return f64::NAN;
+                }
                 -(history.price(asset, n - 1).unwrap()
                     / history.price(asset, n - 1 - self.lookback).unwrap())
                 .ln()
@@ -222,6 +280,9 @@ impl AlphaSignal for VolAdjustedZScore {
                     return 0.0;
                 }
                 let start = n - self.window;
+                if !has_finite_window(history, asset, start, n) {
+                    return f64::NAN;
+                }
                 let mean = (start..n)
                     .map(|i| history.price(asset, i).unwrap())
                     .sum::<f64>()
@@ -273,6 +334,9 @@ impl AlphaSignal for MediumTermDrift {
                 if n <= self.lookback {
                     return 0.0;
                 }
+                if !has_finite_window(history, asset, n - self.lookback - 1, n) {
+                    return f64::NAN;
+                }
                 (history.price(asset, n - 1).unwrap()
                     / history.price(asset, n - 1 - self.lookback).unwrap())
                 .ln()
@@ -317,6 +381,9 @@ impl AlphaSignal for SkipMonthMomentum {
             .map(|asset| {
                 if n <= self.lookback {
                     return 0.0;
+                }
+                if !has_finite_window(history, asset, n - self.lookback - 1, n) {
+                    return f64::NAN;
                 }
                 (history.price(asset, n - 1 - self.skip).unwrap()
                     / history.price(asset, n - 1 - self.lookback).unwrap())
@@ -363,6 +430,9 @@ impl AlphaSignal for VolScaledMomentum {
                 }
                 let start = n - self.lookback;
                 let end = n - self.skip;
+                if !has_finite_window(history, asset, start - 1, end) {
+                    return f64::NAN;
+                }
                 let mut sum = 0.0;
                 let mut sum_sq = 0.0;
                 for i in start..end {

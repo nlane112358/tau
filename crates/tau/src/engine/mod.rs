@@ -106,7 +106,12 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
         asset_idx: usize,
         settlement_price: f64,
     ) -> Result<(), TauError> {
-        self.session.settle_delisted(asset_idx, settlement_price)
+        self.session.settle_delisted(asset_idx, settlement_price)?;
+        for (_, orders) in &mut self.pending_orders {
+            orders.retain(|order| order.asset_idx != asset_idx);
+        }
+        self.pending_orders.retain(|(_, orders)| !orders.is_empty());
+        Ok(())
     }
 
     /// Overrides the annualized cash interest rate used on subsequent `step` calls.
@@ -206,16 +211,23 @@ impl<F: DataFeed, B: Broker, O: Optimiser> TradingEngine<F, B, O> {
                 break;
             }
             if let Some((_, queued)) = self.pending_orders.pop_front() {
-                if queued.iter().any(|order| {
-                    !allowed_assets
+                let mut executable = Vec::with_capacity(queued.len());
+                let mut deferred = Vec::new();
+                for order in queued {
+                    if allowed_assets
                         .get(order.asset_idx)
                         .copied()
                         .unwrap_or(false)
-                }) {
-                    self.pending_orders.push_front((current_bar + 1, queued));
-                    break;
+                    {
+                        executable.push(order);
+                    } else {
+                        deferred.push(order);
+                    }
                 }
-                self.execute_orders(&queued, &snapshot, &allowed_assets)?;
+                self.execute_orders(&executable, &snapshot, &allowed_assets)?;
+                if !deferred.is_empty() {
+                    self.pending_orders.push_back((current_bar + 1, deferred));
+                }
             }
         }
 

@@ -65,9 +65,9 @@ Sharpe: … | Max drawdown: …%
 
 The result includes timestamp and symbol metadata, portfolio curves, weights, and a snapshot of the configuration used. The earlier array-based call remains available as `tau.run_backtest_arrays(...)`.
 
-For research data in Pandas, pass a price frame with a `DatetimeIndex` directly; tau handles the timestamp and array conversion. `MarketData.from_frame(...)` is also available when you want to attach external scores. `BacktestResult.to_frame()` and `.weights_frame()` return labelled Pandas views. The Rust extension is available as `tau._core`, while the top-level `tau` package wraps low-level inputs and outputs. After the initial `maturin develop`, edits to Python wrappers take effect without rebuilding Rust.
+For research data in Pandas, pass a price frame with a `DatetimeIndex` directly; tau handles the timestamp and array conversion. `MarketData.from_frame(...)` is also available when you want to attach external scores. `BacktestResult.to_pandas()` and `.to_polars()` return labelled curve views, and `.weights_frame()` returns symbol-labelled weights. The Rust extension is available as `tau._core`, while the top-level `tau` package wraps low-level inputs and outputs. After the initial `maturin develop`, edits to Python wrappers take effect without rebuilding Rust.
 
-SVI fitting returns a named result object:
+The Python options API includes scalar and chain Black–Scholes Greeks, chain implied volatility, typed SVI slices and fit reports, calendar-arbitrage checks, and delta-hedge simulation. Chain calculations release the GIL. SVI fitting returns a typed report:
 
 ```python
 fit = tau.fit_svi(strikes, implied_vols, forward=forward, t_years=expiry_years)
@@ -86,8 +86,8 @@ The reusable data, factor, and reporting code for the research notebook lives in
 
 ## Architecture
 
-1. **Rust core (`crates/tau`)** contains market and portfolio accounting, alpha signals, volatility and covariance models, constrained optimisers, risk guards, option pricing and volatility-surface fitting, the shared `TradingSession`, and feed/broker interfaces. The core has no third-party runtime dependencies.
-2. **Python package (`crates/tau-py/python/tau`)** provides frame conversion, labelled result views, and named SVI results over the native `tau._core` PyO3 extension. Bulk calculations release the GIL.
+1. **Rust core (`crates/tau`)** contains market and portfolio accounting, alpha signals, volatility and covariance models, constrained optimisers, risk guards, option pricing and volatility-surface fitting, the shared `TradingSession`, and feed/broker interfaces. The core has no third-party runtime dependencies by default; its optional `serde` feature supports session snapshots.
+2. **Python package (`crates/tau-py/python/tau`)** provides frame conversion, labelled result views, live-session snapshots, and typed SVI, Greek, and delta-hedge results over the native `tau._core` PyO3 extension. Bulk calculations release the GIL.
 3. **Shared session logic** handles market updates, signal blending, optimisation, drawdown checks, and order generation for both the Rust `TradingEngine` and Python `LiveSession`. Execution adapters provide fills separately.
 
 The core Rust suite is run with `cargo test -p tau`. CI checks formatting, linting, workspace compilation, Rust integration coverage, wheel construction, and a Python smoke workflow.

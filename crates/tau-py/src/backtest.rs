@@ -6,7 +6,9 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use tau_core::prelude::*;
 
-use crate::common::{FlatMatrix, VecFeed, rows_from_numpy, to_py_err};
+use crate::common::{
+    FlatMaskMatrix, FlatMatrix, VecFeed, mask_matrix_from_numpy, rows_from_numpy, to_py_err,
+};
 use crate::config::{PyOptimiserConfig, PyRiskConfig, PySignalSet, PyStrategyConfig};
 use crate::results::PyBacktestResult;
 
@@ -16,23 +18,29 @@ pub(super) struct PyMarketData {
     timestamps: Py<PyAny>,
     prices: Py<PyAny>,
     external_scores: Option<Py<PyAny>>,
+    tradable_mask: Option<Py<PyAny>>,
+    delisting_settlements: Option<Py<PyAny>>,
 }
 
 #[pymethods]
 impl PyMarketData {
     #[new]
-    #[pyo3(signature = (symbols, timestamps, prices, external_scores=None))]
+    #[pyo3(signature = (symbols, timestamps, prices, external_scores=None, tradable_mask=None, delisting_settlements=None))]
     fn new(
         symbols: Vec<String>,
         timestamps: Py<PyAny>,
         prices: Py<PyAny>,
         external_scores: Option<Py<PyAny>>,
+        tradable_mask: Option<Py<PyAny>>,
+        delisting_settlements: Option<Py<PyAny>>,
     ) -> Self {
         Self {
             symbols,
             timestamps,
             prices,
             external_scores,
+            tradable_mask,
+            delisting_settlements,
         }
     }
 }
@@ -108,9 +116,9 @@ impl PyExecutionConfig {
 
 #[pyclass(get_all, set_all, name = "PortfolioConstraints")]
 pub(super) struct PyPortfolioConstraints {
-    neutral_groups: Option<Vec<usize>>,
-    neutral_betas: Option<Py<PyAny>>,
-    target_vol_annual: Option<f64>,
+    pub(super) neutral_groups: Option<Vec<usize>>,
+    pub(super) neutral_betas: Option<Py<PyAny>>,
+    pub(super) target_vol_annual: Option<f64>,
 }
 
 #[pymethods]
@@ -218,6 +226,34 @@ fn validate_matrix(
     })
 }
 
+fn validate_settlement_matrix(
+    arr: PyReadonlyArray2<'_, f64>,
+    bar_count: usize,
+    asset_count: usize,
+) -> PyResult<FlatMatrix> {
+    let view = arr.as_array();
+    if view.shape() != [bar_count, asset_count] {
+        return Err(PyValueError::new_err(format!(
+            "delisting_settlements shape {:?} does not match ({bar_count}, {asset_count})",
+            view.shape()
+        )));
+    }
+    let mut data = Vec::with_capacity(bar_count * asset_count);
+    for (index, &price) in view.iter().enumerate() {
+        if price.is_infinite() || (price.is_finite() && price < 0.0) {
+            return Err(PyValueError::new_err(format!(
+                "delisting_settlements[{index}] must be non-negative or NaN, got {price}"
+            )));
+        }
+        data.push(price);
+    }
+    Ok(FlatMatrix {
+        rows: bar_count,
+        cols: asset_count,
+        data,
+    })
+}
+
 #[pyfunction]
 #[pyo3(signature = (
     symbols,
@@ -243,6 +279,8 @@ fn validate_matrix(
     neutral_groups=None,
     neutral_betas=None,
     target_vol_annual=None,
+    tradable_mask=None,
+    delisting_settlements=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_backtest_arrays(
@@ -270,6 +308,8 @@ pub(super) fn run_backtest_arrays(
     neutral_groups: Option<Vec<usize>>,
     neutral_betas: Option<PyReadonlyArray2<'_, f64>>,
     target_vol_annual: Option<f64>,
+    tradable_mask: Option<PyReadonlyArray2<'_, bool>>,
+    delisting_settlements: Option<PyReadonlyArray2<'_, f64>>,
 ) -> PyResult<PyBacktestResult> {
     let rows = rows_from_numpy(&prices)?;
     let bar_count = rows.rows;
@@ -289,6 +329,14 @@ pub(super) fn run_backtest_arrays(
             symbols.len()
         )));
     }
+
+    let mask_rows: Option<FlatMaskMatrix> = tradable_mask
+        .as_ref()
+        .map(|mask| mask_matrix_from_numpy(mask, bar_count, asset_count, "tradable_mask"))
+        .transpose()?;
+    let settlement_rows = delisting_settlements
+        .map(|arr| validate_settlement_matrix(arr, bar_count, asset_count))
+        .transpose()?;
 
     let ext_rows = match external_scores {
         Some(arr) => Some(validate_matrix(
@@ -452,7 +500,7 @@ pub(super) fn run_backtest_arrays(
     };
     let target_bar_vol = target_vol_annual.map(|tv| tv / bars_per_year.sqrt());
     let config_snapshot = format!(
-        "{}\n{}\n{}\nExecutionConfig(starting_cash={}, slippage_bps={}, commission_bps={}, min_trade_notional={}, bars_per_year={}, rebalance_every={}, execution_delay_bars={}, cash_rate_annual={}, short_borrow_bps_annual={}, execution_prices={}, cash_rates={}, tc_bps_matrix={}, slippage_bps_matrix={})\nPortfolioConstraints(neutral_groups={:?}, neutral_beta_bars={}, target_vol_annual={:?})\nExternal scores provided={}",
+        "{}\n{}\n{}\nExecutionConfig(starting_cash={}, slippage_bps={}, commission_bps={}, min_trade_notional={}, bars_per_year={}, rebalance_every={}, execution_delay_bars={}, cash_rate_annual={}, short_borrow_bps_annual={}, execution_prices={}, cash_rates={}, tc_bps_matrix={}, slippage_bps_matrix={})\nPortfolioConstraints(neutral_groups={:?}, neutral_beta_bars={}, target_vol_annual={:?})\nMarketData(tradable_mask={}, delisting_settlements={})\nExternal scores provided={}",
         signals.summary(),
         optimiser.summary(),
         risk.summary(),
@@ -472,6 +520,8 @@ pub(super) fn run_backtest_arrays(
         neutral_groups,
         beta_rows.as_ref().map_or(0, |matrix| matrix.rows),
         target_vol_annual,
+        mask_rows.is_some(),
+        settlement_rows.is_some(),
         ext_rows.is_some(),
     );
     drop(signals);
@@ -504,22 +554,30 @@ pub(super) fn run_backtest_arrays(
             let mut weights = Vec::with_capacity(bar_count * asset_count);
             let mut previous_nav = starting_cash;
             let mut bar = 0usize;
-            loop {
+            while bar < bar_count {
                 if let Some(rates) = &cash_rate_vec {
                     if let Some(&rate) = rates.get(bar) {
                         engine.set_cash_rate_annual(rate)?;
                     }
                 }
-                let exp_storage: Option<[Vec<f64>; 1]> = beta_rows
-                    .as_ref()
-                    .map(|rows| rows.row(bar).to_vec())
-                    .map(|row| [row]);
+                if let Some(settlements) = &settlement_rows {
+                    for (asset, &price) in settlements.row(bar).iter().enumerate() {
+                        if price.is_finite() {
+                            engine.settle_delisted(asset, price)?;
+                        }
+                    }
+                }
                 let ctx = RebalanceContext {
                     tc_bps: tc_rows.as_ref().map(|rows| rows.row(bar)),
-                    neutral_exposures: exp_storage.as_ref().map(|rows| rows.as_slice()),
+                    neutral_exposures: None,
+                    flat_neutral_exposures: beta_rows.as_ref().map(|rows| FlatExposureMatrix {
+                        data: rows.row(bar),
+                        rows: 1,
+                        cols: asset_count,
+                    }),
                     neutral_groups: neutral_groups.as_deref(),
                     target_bar_vol,
-                    ..Default::default()
+                    tradable_mask: mask_rows.as_ref().map(|rows| rows.row(bar)),
                 };
                 if !engine.step_with_context(ext_rows.as_ref().map(|rows| rows.row(bar)), &ctx)? {
                     break;
@@ -580,6 +638,12 @@ pub(super) fn run_backtest(
         .bind(py)
         .extract::<PyReadonlyArrayDyn<'_, f64>>()?;
     let external_scores = extract_matrix(py, data.external_scores.as_ref(), "external_scores")?;
+    let tradable_mask = extract_mask_matrix(py, data.tradable_mask.as_ref(), "tradable_mask")?;
+    let delisting_settlements = extract_matrix(
+        py,
+        data.delisting_settlements.as_ref(),
+        "delisting_settlements",
+    )?;
     let execution = execution.as_deref();
     let constraints = constraints.as_deref();
     let execution_prices = extract_matrix(
@@ -633,6 +697,8 @@ pub(super) fn run_backtest(
         constraints.and_then(|config| config.neutral_groups.clone()),
         neutral_betas,
         constraints.and_then(|config| config.target_vol_annual),
+        tradable_mask,
+        delisting_settlements,
     )?;
     Py::new(py, result)
 }
@@ -650,6 +716,25 @@ fn extract_matrix<'py>(
                 .map_err(|error| {
                     PyValueError::new_err(format!(
                         "{name} must be a two-dimensional float64 array: {error}"
+                    ))
+                })
+        })
+        .transpose()
+}
+
+fn extract_mask_matrix<'py>(
+    py: Python<'py>,
+    value: Option<&Py<PyAny>>,
+    name: &str,
+) -> PyResult<Option<PyReadonlyArray2<'py, bool>>> {
+    value
+        .map(|value| {
+            value
+                .bind(py)
+                .extract::<PyReadonlyArray2<'py, bool>>()
+                .map_err(|error| {
+                    PyValueError::new_err(format!(
+                        "{name} must be a two-dimensional boolean array: {error}"
                     ))
                 })
         })

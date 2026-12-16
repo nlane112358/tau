@@ -43,7 +43,7 @@ jobs:
         run: cargo test -p tau
 
   python:
-    name: Python wheel build & smoke test
+    name: Python wheel build & tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

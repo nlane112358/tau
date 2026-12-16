@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, NamedTuple, Optional, Sequence, Union
+from typing import Any, Optional, Sequence
 
 import numpy as np
 
@@ -22,6 +22,20 @@ PerformanceStats = _core.PerformanceStats
 LiveSession = _core.LiveSession
 price_features = _core.price_features
 calc_iv = _core.calc_iv
+calc_iv_chain = _core.calc_iv_chain
+calc_greeks_chain = _core.calc_greeks_chain
+bs_greeks = _core.bs_greeks
+black_scholes = _core.bs_greeks
+OptionKind = _core.OptionKind
+Greeks = _core.Greeks
+GreeksChain = _core.GreeksChain
+SviSlice = _core.SviSlice
+SviFitReport = _core.SviFitReport
+SVIFitResult = _core.SviFitReport
+CalendarArbitrageReport = _core.CalendarArbitrageReport
+check_calendar_arbitrage = _core.check_calendar_arbitrage
+DeltaHedgeResult = _core.DeltaHedgeResult
+simulate_delta_hedge = _core.simulate_delta_hedge
 __version__ = _core.__version__
 
 
@@ -48,6 +62,8 @@ class MarketData:
     timestamps: Any
     prices: Any
     external_scores: Optional[Any] = None
+    tradable_mask: Optional[Any] = None
+    delisting_settlements: Optional[Any] = None
 
     def __post_init__(self) -> None:
         prices = np.asarray(self.prices, dtype=np.float64)
@@ -74,10 +90,38 @@ class MarketData:
                     f"({prices.shape}), got {external_scores.shape}"
                 )
             external_scores = np.ascontiguousarray(external_scores)
+        tradable_mask = self.tradable_mask
+        if tradable_mask is not None:
+            tradable_mask = np.asarray(tradable_mask)
+            if tradable_mask.dtype != np.bool_:
+                raise ValueError("tradable_mask must contain boolean values")
+            if tradable_mask.shape != prices.shape:
+                raise ValueError(
+                    "tradable_mask shape must match prices shape "
+                    f"({prices.shape}), got {tradable_mask.shape}"
+                )
+            tradable_mask = np.ascontiguousarray(tradable_mask)
+        delisting_settlements = self.delisting_settlements
+        if delisting_settlements is not None:
+            delisting_settlements = np.asarray(delisting_settlements, dtype=np.float64)
+            if delisting_settlements.shape != prices.shape:
+                raise ValueError(
+                    "delisting_settlements shape must match prices shape "
+                    f"({prices.shape}), got {delisting_settlements.shape}"
+                )
+            if np.isinf(delisting_settlements).any() or (
+                np.isfinite(delisting_settlements) & (delisting_settlements < 0.0)
+            ).any():
+                raise ValueError(
+                    "delisting_settlements must contain non-negative values or NaN"
+                )
+            delisting_settlements = np.ascontiguousarray(delisting_settlements)
         object.__setattr__(self, "symbols", symbols)
         object.__setattr__(self, "timestamps", timestamps)
         object.__setattr__(self, "prices", np.ascontiguousarray(prices))
         object.__setattr__(self, "external_scores", external_scores)
+        object.__setattr__(self, "tradable_mask", tradable_mask)
+        object.__setattr__(self, "delisting_settlements", delisting_settlements)
 
     @classmethod
     def from_frame(
@@ -86,6 +130,8 @@ class MarketData:
         *,
         timestamp_column: Optional[str] = None,
         external_scores: Optional[Any] = None,
+        tradable_mask: Optional[Any] = None,
+        delisting_settlements: Optional[Any] = None,
     ) -> MarketData:
         """Build market data directly from Pandas or Polars price frames."""
         columns = list(frame.columns)
@@ -110,7 +156,14 @@ class MarketData:
             )
 
         prices = price_frame.to_numpy()
-        return cls(symbols, timestamps, prices, external_scores)
+        return cls(
+            symbols,
+            timestamps,
+            prices,
+            external_scores,
+            tradable_mask,
+            delisting_settlements,
+        )
 
     def _to_core(self) -> _core.MarketData:
         return _core.MarketData(
@@ -118,6 +171,8 @@ class MarketData:
             self.timestamps,
             self.prices,
             self.external_scores,
+            self.tradable_mask,
+            self.delisting_settlements,
         )
 
 
@@ -195,27 +250,6 @@ class BacktestResult:
         return pd.DataFrame(self.weights(), index=index, columns=self.symbols)
 
 
-class SVIFitResult(NamedTuple):
-    a: float
-    b: float
-    rho: float
-    m: float
-    sigma: float
-    rmse_vol: float
-    butterfly_arb_free: bool
-
-    def as_dict(self) -> Dict[str, Union[float, bool]]:
-        return {
-            "a": self.a,
-            "b": self.b,
-            "rho": self.rho,
-            "m": self.m,
-            "sigma": self.sigma,
-            "rmse_vol": self.rmse_vol,
-            "butterfly_arb_free": self.butterfly_arb_free,
-        }
-
-
 def run_backtest(
     data: Any,
     strategy: StrategyConfig,
@@ -243,8 +277,8 @@ def fit_svi(
     weights: Optional[Any] = None,
     forward: Optional[float] = None,
     t_years: Optional[float] = None,
-) -> SVIFitResult:
-    """Fit an SVI smile and return named parameters instead of a positional tuple."""
+) -> SviFitReport:
+    """Fit an SVI smile and return its typed slice and fit diagnostics."""
     if forward is None or t_years is None:
         raise TypeError("forward and t_years are required")
     strike_array = np.ascontiguousarray(strikes, dtype=np.float64).reshape(-1)
@@ -254,29 +288,40 @@ def fit_svi(
         if weights is None
         else np.ascontiguousarray(weights, dtype=np.float64).reshape(-1)
     )
-    return SVIFitResult(
-        *_core.fit_svi(strike_array, iv_array, weight_array, forward, t_years)
-    )
+    return _core.fit_svi(strike_array, iv_array, weight_array, forward, t_years)
 
 
 __all__ = [
     "BacktestResult",
+    "CalendarArbitrageReport",
+    "DeltaHedgeResult",
     "ExecutionConfig",
+    "Greeks",
+    "GreeksChain",
     "KillSwitchMode",
     "LiveSession",
     "MarketData",
     "OptimiserConfig",
+    "OptionKind",
     "Order",
     "PerformanceStats",
     "PortfolioConstraints",
     "RiskConfig",
     "SVIFitResult",
+    "SviFitReport",
+    "SviSlice",
     "Side",
     "SignalSet",
     "StrategyConfig",
     "calc_iv",
+    "calc_iv_chain",
+    "calc_greeks_chain",
+    "bs_greeks",
+    "black_scholes",
+    "check_calendar_arbitrage",
     "fit_svi",
     "price_features",
     "run_backtest",
     "run_backtest_arrays",
+    "simulate_delta_hedge",
 ]

@@ -42,7 +42,16 @@ def test_fit_svi_returns_named_parameters_and_checks_input():
     assert fit.rmse_vol < 0.002
     assert fit.butterfly_arb_free
     assert set(fit.as_dict()) == {
-        "a", "b", "rho", "m", "sigma", "rmse_vol", "butterfly_arb_free"
+        "a",
+        "b",
+        "rho",
+        "m",
+        "sigma",
+        "t_years",
+        "rmse_vol",
+        "max_abs_vol_err",
+        "butterfly_arb_free",
+        "min_g_score",
     }
 
     with pytest.raises(ValueError, match="at least 5 strikes"):
@@ -66,6 +75,19 @@ def test_covariance_shrinkage_configuration_is_validated(backtest_inputs):
 def test_portfolio_constraints_and_execution_matrix_overrides(backtest_inputs):
     case = backtest_inputs
     n_bars, n_assets = case["prices"].shape
+    constrained_optimiser = tau.OptimiserConfig(
+        risk_aversion=4.0,
+        expected_ic=0.10,
+        tc_bps=2.0,
+        max_single_weight=0.25,
+        max_gross_leverage=1.0,
+        vol_window=8,
+        vol_model="ewma",
+        ewma_decay=0.94,
+    )
+    constrained_strategy = tau.StrategyConfig(
+        case["signals"], constrained_optimiser, case["risk"]
+    )
     betas = np.tile(np.array([0.8, 1.0, 1.2, 0.9]), (n_bars, 1))
     constraints = tau.PortfolioConstraints(
         neutral_groups=[0, 0, 1, 1],
@@ -74,7 +96,7 @@ def test_portfolio_constraints_and_execution_matrix_overrides(backtest_inputs):
     )
 
     constrained = tau.run_backtest(
-        case["data"], case["strategy"], case["execution"], constraints
+        case["data"], constrained_strategy, case["execution"], constraints
     )
     assert constrained.weights().shape == (n_bars, n_assets)
     assert np.isfinite(constrained.weights()).all()
@@ -90,7 +112,7 @@ def test_portfolio_constraints_and_execution_matrix_overrides(backtest_inputs):
         slippage_bps_matrix=np.full((n_bars, n_assets), 10.0),
     )
     overridden = tau.run_backtest(
-        case["data"], case["strategy"], overridden_execution, constraints
+        case["data"], constrained_strategy, overridden_execution, constraints
     )
     assert overridden.stats.final_nav != pytest.approx(constrained.stats.final_nav)
 
@@ -120,10 +142,11 @@ def test_run_backtest_accepts_pandas_and_polars_frames(backtest_inputs):
     pandas_result = tau.run_backtest(pandas_prices, case["strategy"], case["execution"])
     assert pandas_result.stats.bar_count == len(dates)
 
-    datetime_values = dates.to_pydatetime()
     polars_prices = pl.DataFrame(
         {
-            "timestamp": pl.Series("timestamp", datetime_values),
+            "timestamp": pl.Series("timestamp", case["timestamps"]).cast(
+                pl.Datetime("ns", "UTC")
+            ),
             **{
                 symbol: case["prices"][:, index]
                 for index, symbol in enumerate(case["symbols"])

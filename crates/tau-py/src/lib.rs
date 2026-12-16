@@ -17,7 +17,11 @@ use config::{
 };
 use features::price_features;
 use live::PyLiveSession;
-use options::{calc_iv, fit_svi};
+use options::{
+    PyCalendarArbitrageReport, PyDeltaHedgeResult, PyGreeks, PyGreeksChain, PyOptionKind,
+    PySviFitReport, PySviSlice, bs_greeks, calc_greeks_chain, calc_iv, calc_iv_chain,
+    check_calendar_arbitrage, fit_svi, simulate_delta_hedge_py,
+};
 use results::{PyBacktestResult, PyOrder, PyPerformanceStats};
 
 #[pymodule]
@@ -35,11 +39,23 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPerformanceStats>()?;
     module.add_class::<PyBacktestResult>()?;
     module.add_class::<PyLiveSession>()?;
+    module.add_class::<PyOptionKind>()?;
+    module.add_class::<PyGreeks>()?;
+    module.add_class::<PyGreeksChain>()?;
+    module.add_class::<PySviSlice>()?;
+    module.add_class::<PySviFitReport>()?;
+    module.add_class::<PyCalendarArbitrageReport>()?;
+    module.add_class::<PyDeltaHedgeResult>()?;
     module.add_function(wrap_pyfunction!(run_backtest, module)?)?;
     module.add_function(wrap_pyfunction!(run_backtest_arrays, module)?)?;
     module.add_function(wrap_pyfunction!(price_features, module)?)?;
     module.add_function(wrap_pyfunction!(calc_iv, module)?)?;
+    module.add_function(wrap_pyfunction!(calc_iv_chain, module)?)?;
+    module.add_function(wrap_pyfunction!(bs_greeks, module)?)?;
+    module.add_function(wrap_pyfunction!(calc_greeks_chain, module)?)?;
     module.add_function(wrap_pyfunction!(fit_svi, module)?)?;
+    module.add_function(wrap_pyfunction!(check_calendar_arbitrage, module)?)?;
+    module.add_function(wrap_pyfunction!(simulate_delta_hedge_py, module)?)?;
     module.add("__version__", "0.1.0")?;
     Ok(())
 }

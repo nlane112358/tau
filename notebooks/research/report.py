@@ -23,9 +23,18 @@ def comparison_table(results: dict[str, object]) -> pd.DataFrame:
                 "Bars": stats.bar_count,
                 "Assets": len(result.symbols),
                 "Return": stats.total_return,
+                "CAGR": stats.cagr,
                 "Sharpe": stats.annualised_sharpe,
+                "Annualised vol": stats.annualised_volatility,
+                "Sortino": stats.annualised_sortino,
                 "Max drawdown": stats.max_drawdown,
+                "Calmar": stats.calmar,
                 "Turnover / bar": stats.avg_bar_turnover,
+                "Gross market P&L": stats.gross_market_pnl,
+                "Slippage": stats.total_slippage,
+                "Commission": stats.total_commissions,
+                "Short borrow": stats.total_short_borrow,
+                "Cash carry": stats.total_cash_carry,
                 "Fees": stats.total_fees,
             }
         )
@@ -54,7 +63,7 @@ def plot_report(
             )
         weights = result.weights()
         gross = np.abs(weights).sum(axis=1)
-        turnover = np.r_[gross[0], np.abs(np.diff(weights, axis=0)).sum(axis=1) * 0.5]
+        turnover = np.r_[gross[0] * 0.5, np.abs(np.diff(weights, axis=0)).sum(axis=1) * 0.5]
         exposure_ax.plot(dates, gross, color=color, linewidth=1.5, label=name)
         turnover_ax.plot(dates, turnover, color=color, linewidth=1.3, label=name)
 
@@ -76,7 +85,7 @@ def plot_report(
     exposure_ax.set_xlabel("Date")
     exposure_ax.legend(frameon=False, fontsize=9)
     turnover_ax.set_title("One-way turnover")
-    turnover_ax.set_ylabel("Turnover / bar")
+    turnover_ax.set_ylabel("One-way turnover / bar")
     turnover_ax.set_xlabel("Date")
     turnover_ax.legend(frameon=False, fontsize=9)
     for ax in axes.ravel():

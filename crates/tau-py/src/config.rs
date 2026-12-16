@@ -89,8 +89,8 @@ impl PySignalSet {
             .collect::<Vec<_>>()
             .join(", ");
         format!(
-            "SignalSet(z_clip={}, cross_sectional={}, signals=[{}])",
-            self.z_clip, self.cross_sectional, signals
+            "SignalSet(z_clip={}, cross_sectional={}, group_ids={:?}, signals=[{}])",
+            self.z_clip, self.cross_sectional, self.group_ids, signals
         )
     }
 
@@ -236,12 +236,13 @@ pub(super) struct PyOptimiserConfig {
     vol_model: String,
     ewma_decay: f64,
     cov_shrinkage: Option<f64>,
+    factor_count: Option<usize>,
 }
 
 impl PyOptimiserConfig {
     pub(super) fn summary(&self) -> String {
         format!(
-            "OptimiserConfig(risk_aversion={}, expected_ic={}, tc_bps={}, max_single_weight={}, max_gross_leverage={}, vol_window={}, vol_floor={}, vol_model='{}', ewma_decay={}, cov_shrinkage={:?})",
+            "OptimiserConfig(risk_aversion={}, expected_ic={}, tc_bps={}, max_single_weight={}, max_gross_leverage={}, vol_window={}, vol_floor={}, vol_model='{}', ewma_decay={}, cov_shrinkage={:?}, factor_count={:?})",
             self.risk_aversion,
             self.expected_ic,
             self.tc_bps,
@@ -251,7 +252,8 @@ impl PyOptimiserConfig {
             self.vol_floor,
             self.vol_model,
             self.ewma_decay,
-            self.cov_shrinkage
+            self.cov_shrinkage,
+            self.factor_count
         )
     }
 
@@ -272,6 +274,23 @@ impl PyOptimiserConfig {
                 )));
             }
         };
+
+        if self.cov_shrinkage.is_some() && self.factor_count.is_some() {
+            return Err(TauError::InvalidConfig(
+                "choose either cov_shrinkage or factor_count, not both".into(),
+            ));
+        }
+
+        if let Some(factor_count) = self.factor_count {
+            let opt = FactorCovOptimiser::new(FactorCovConfig {
+                neutral,
+                window: self.vol_window,
+                factor_count,
+                vol_floor: self.vol_floor,
+                ewma_decay: use_ewma.then_some(self.ewma_decay),
+            })?;
+            return Ok(Box::new(opt));
+        }
 
         if let Some(shrinkage) = self.cov_shrinkage {
             let opt = ShrunkCovOptimiser::new(ShrunkCovConfig {
@@ -308,6 +327,7 @@ impl PyOptimiserConfig {
         vol_model="sma",
         ewma_decay=0.94,
         cov_shrinkage=None,
+        factor_count=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -321,6 +341,7 @@ impl PyOptimiserConfig {
         vol_model: &str,
         ewma_decay: f64,
         cov_shrinkage: Option<f64>,
+        factor_count: Option<usize>,
     ) -> PyResult<Self> {
         let config = Self {
             risk_aversion,
@@ -333,6 +354,7 @@ impl PyOptimiserConfig {
             vol_model: vol_model.to_owned(),
             ewma_decay,
             cov_shrinkage,
+            factor_count,
         };
         let _ = config.build_optimiser().map_err(to_py_err)?;
         Ok(config)

@@ -13,7 +13,7 @@ maturin develop --manifest-path crates/tau-py/Cargo.toml --generate-stubs
 
 The Rust core can be checked independently with `cargo test -p tau`.
 
-Install the optional Pandas, Polars, and Matplotlib research dependencies when needed:
+Install the optional Pandas, Polars, Matplotlib, yfinance, and lxml research dependencies when needed:
 
 ```sh
 python -m pip install './crates/tau-py[research]'
@@ -56,6 +56,34 @@ plt.show()
 
 `run_backtest` returns summary metrics plus NumPy arrays for `nav_curve()`, `drawdown_curve()`, `return_curve()`, and per-bar `weights()`. It also exposes `timestamps`, `symbols`, and `config_snapshot` so charts and reports can use the original bar labels and assumptions. The simulated broker applies configurable fixed slippage and commission. The previous array-based call signature remains available as `run_backtest_arrays`.
 
+## Live sessions
+
+`LiveSession` accepts the same grouped `StrategyConfig` and `PortfolioConstraints` as a backtest. Pass `neutral_betas` as an `(factors, assets)` matrix on each bar for multi-factor neutrality; the older one-dimensional `neutral_beta` argument is still supported. Call `apply_carry` before `on_bar` when modeling cash interest and borrow costs, and use `shares` to reconcile the internal book with the broker.
+
+```python
+session = tau.LiveSession(symbols, strategy=strategy, constraints=constraints)
+session.apply_carry(0.04, short_borrow_bps_annual=25.0, bars_per_year=252.0)
+orders = session.on_bar(
+    int(timestamps[-1]),
+    prices[-1],
+    neutral_betas=np.vstack([market_beta, sector_beta]),
+)
+for order in orders:
+    session.on_fill(
+        order.asset_idx,
+        order.side,
+        order.qty,
+        float(prices[-1, order.asset_idx]),
+        reference_price=float(prices[-1, order.asset_idx]),
+    )
+
+state = session.snapshot()  # JSON with warm-up history and cadence state
+resumed = tau.LiveSession(symbols, strategy=strategy, constraints=constraints)
+resumed.restore(state)
+```
+
+The snapshot restores portfolio accounting, peak NAV, rolling history, drawdown state, and the rebalance counter. Recreate the session with the same strategy configuration before restoring it.
+
 ## Build features for ML
 
 ```python
@@ -66,7 +94,7 @@ X = np.stack(
 )
 ```
 
-Feature matrices are aligned to the input bars and assets. Momentum and realised volatility are zero during their `window`-bar warm-up. The Rust calculations release Python's GIL after converting the input to owned numeric data.
+Feature matrices are aligned to the input bars and assets. Momentum and realised volatility are zero during their `window`-bar warm-up and are NaN while their rolling window contains missing returns. The Rust calculations release Python's GIL after converting the input to one flat row-major buffer.
 
 Polars input works directly:
 
@@ -78,13 +106,19 @@ result = tau.run_backtest(
 )
 ```
 
-For Pandas, pass a price `DataFrame` with a `DatetimeIndex` straight to `run_backtest`. The wrapper converts its index and values to the contiguous arrays expected by Rust. `tau.MarketData.from_frame(frame, external_scores=...)` is available when you want to keep the input data explicit. Result objects expose `.to_frame()` and `.weights_frame()` for timestamp and symbol labelled views.
+For Pandas, pass a price `DataFrame` with a `DatetimeIndex` straight to `run_backtest`. The wrapper converts its index and values to the contiguous arrays expected by Rust. `tau.MarketData.from_frame(frame, external_scores=...)` is available when you want to keep the input data explicit. Result objects expose `.to_pandas()` and `.to_polars()` for timestamp-labelled NAV, return, and drawdown curves, plus `.weights_frame()` for symbol-labelled weights. `.to_frame()` remains a Pandas alias.
 
-SVI fitting returns named fields rather than a positional tuple:
+SVI fitting returns a typed report with a reusable `SviSlice`. The options API also includes vectorized chain IV and Greeks, multi-expiry calendar checks, and discrete delta-hedge simulation; chain and path calculations release Python's GIL.
 
 ```python
 fit = tau.fit_svi(strikes, implied_vols, forward=forward, t_years=expiry_years)
 print(fit.rho, fit.rmse_vol, fit.butterfly_arb_free)
+chain = tau.calc_greeks_chain(spots, strikes, vols, t_years=expiry_years, rate=rate, div_yield=div_yield)
+iv = tau.calc_iv_chain(market_prices, spots, strikes, t_years=expiry_years, rate=rate, div_yield=div_yield)
+short_fit = tau.fit_svi(short_strikes, short_ivs, forward=forward, t_years=short_expiry_years)
+calendar = tau.check_calendar_arbitrage([short_fit.slice, fit.slice])
 ```
 
 See [`backtest.ipynb`](../../notebooks/backtest.ipynb) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.
+
+The Python test suite lives in `tests/` and runs with `python -m pytest crates/tau-py/tests` after installing the `test` and `research` extras.
