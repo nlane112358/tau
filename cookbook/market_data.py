@@ -1,4 +1,4 @@
-"""Historical adjusted-close price panel for focused research notebooks."""
+"""Historical adjusted-close price panel for focused research examples."""
 
 from __future__ import annotations
 

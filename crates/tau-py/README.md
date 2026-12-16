@@ -13,7 +13,7 @@ maturin develop --manifest-path crates/tau-py/Cargo.toml --generate-stubs
 
 The Rust core can be checked independently with `cargo test -p tau`.
 
-Install the optional Pandas, Polars, Matplotlib, yfinance, lxml, and PyArrow research dependencies when needed. PyArrow supports the parquet option-chain snapshots in the dispersion and GEX notebook:
+Install the optional Pandas, Polars, Matplotlib, yfinance, lxml, and PyArrow research dependencies when needed. PyArrow adds Parquet support for research data:
 
 ```sh
 python -m pip install './crates/tau-py[research]'
@@ -119,6 +119,6 @@ short_fit = tau.fit_svi(short_strikes, short_ivs, forward=forward, t_years=short
 calendar = tau.check_calendar_arbitrage([short_fit.slice, fit.slice])
 ```
 
-See [`backtest.ipynb`](../../cookbook/backtest.ipynb) for bulk backtesting, a transaction-cost sweep, plotting, feature construction, and a step-by-step live session.
+Start a research notebook from [`template.ipynb`](../../cookbook/template.ipynb), which includes timestamped price loading, strategy configuration, backtesting, and result inspection.
 
 The Python test suite lives in `tests/` and runs with `python -m pytest crates/tau-py/tests` after installing the `test` and `research` extras.

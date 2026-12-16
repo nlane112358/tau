@@ -92,19 +92,9 @@ print(fit.rho, fit.rmse_vol, fit.butterfly_arb_free)
 
 ## Research workflow
 
-The notebooks are organized around the task:
+Start a new investigation from [`cookbook/template.ipynb`](cookbook/template.ipynb). It provides a reusable structure for loading timestamped prices, configuring a strategy, running a backtest, and recording evaluation notes. The template expects a local CSV price file, so you can use your own data source and universe.
 
-- [`backtest.ipynb`](cookbook/backtest.ipynb) presents a concise strategy comparison, performance table, aligned portfolio and drawdown charts, exposure, and turnover.
-- [`survivorship_audit.ipynb`](cookbook/survivorship_audit.ipynb) examines historical S&P 500 membership and data coverage.
-- [`paper_trading.ipynb`](cookbook/paper_trading.ipynb) walks through a live session and a replaceable broker adapter.
-- [`factor_experiments.ipynb`](cookbook/factor_experiments.ipynb) compares built-in signals with a lagged custom factor.
-- [`cost_risk_sweeps.ipynb`](cookbook/cost_risk_sweeps.ipynb) varies slippage, gross leverage, and drawdown limits.
-- [`portfolio_weights.ipynb`](cookbook/portfolio_weights.ipynb) examines weights, exposure, and concentration.
-- [`options_research.ipynb`](cookbook/options_research.ipynb) fits volatility smiles, calculates chain Greeks, and simulates delta hedging.
-- [`dispersion_gex.ipynb`](cookbook/dispersion_gex.ipynb) solves chain IVs from prices, estimates implied correlation, and captures or replays multi-expiry SPY GEX snapshots under `lab/data/`.
-
-The reusable data, factor, and reporting code for the research notebook lives in [`cookbook/research`](cookbook/research/). The paper-trading adapter scaffold is in [`cookbook/paper_trade.py`](cookbook/paper_trade.py).
-The four focused examples download real market data from Yahoo Finance. The equity notebooks use [`cookbook/market_data.py`](cookbook/market_data.py) and expose their ticker list and date range in the first code cell; the options notebook downloads current SPY option chains and SPY, VIX, and Treasury-bill history. They require internet access and the research extras: `python -m pip install './crates/tau-py[research]'`. Yahoo Finance data and a fixed list of surviving stocks are research inputs, not a point-in-time institutional dataset.
+Reusable data, factor, and reporting helpers live in [`cookbook/research`](cookbook/research/). The paper-trading adapter scaffold is in [`cookbook/paper_trade.py`](cookbook/paper_trade.py), and [`cookbook/market_data.py`](cookbook/market_data.py) contains an optional Yahoo Finance price loader. That loader requires internet access and the research extras: `python -m pip install './crates/tau-py[research]'`. Yahoo Finance data and a fixed list of surviving stocks are research inputs, not a point-in-time institutional dataset.
 
 ## Architecture
 

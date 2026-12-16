@@ -1,4 +1,4 @@
-"""Reusable data, factor, and reporting helpers for the research notebooks."""
+"""Reusable data, factor, and reporting helpers for research workflows."""
 
 from .data import ResearchUniverse, load_universe
 from .features import FactorSet, build_factors, sector_zscore
