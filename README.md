@@ -102,4 +102,52 @@ Reusable data, factor, and reporting helpers live in [`cookbook/research`](cookb
 2. **Python package (`crates/tau-py/python/tau`)** provides frame conversion, labelled result views, live-session snapshots, and typed SVI, Greek, and delta-hedge results over the native `tau._core` PyO3 extension. Bulk calculations release the GIL.
 3. **Shared session logic** handles market updates, signal blending, optimisation, drawdown checks, and order generation for both the Rust `TradingEngine` and Python `LiveSession`. Execution adapters provide fills separately.
 
+```mermaid
+flowchart TD
+    Caller["Python research code or live application"] --> SDK["Python tau package<br/>data conversion and result helpers"]
+    SDK --> Native["PyO3 extension: tau._core<br/>validates inputs and builds core configuration"]
+
+    Native -->|run_backtest| Historical["Historical bars and strategy config"]
+    Historical --> Feed["VecFeed"]
+    Native -->|backtest execution settings| SimBroker["SimBroker<br/>delay, slippage, commissions"]
+    Feed --> Engine["TradingEngine"]
+    SimBroker --> Engine
+
+    Native -->|LiveSession| Live["LiveSession adapter"]
+
+    subgraph Core["Rust core: shared TradingSession"]
+        Session["TradingSession<br/>shared strategy and portfolio state"]
+        History["Causal rolling price history"]
+        Signals["Signal blend<br/>internal alpha + optional external scores"]
+        Optimiser["Constrained optimiser<br/>covariance, costs, exposure limits"]
+        Risk["Risk guard<br/>weight limits and drawdown kill switch"]
+        Orders["Approved target weights<br/>converted to orders"]
+        Portfolio["Portfolio accounting<br/>positions, cash, NAV, drawdown"]
+
+        Session --> History
+        History --> Signals --> Optimiser --> Risk --> Orders
+        Portfolio -->|current weights| Optimiser
+        Portfolio -->|drawdown| Risk
+        Session -->|market and fill updates| Portfolio
+    end
+
+    Engine -->|market bars and context| Session
+    Live -->|one bar and context| Session
+    Orders -->|backtest orders| Engine
+    Engine -->|submit orders| SimBroker
+    SimBroker -->|fills| Engine
+    Engine -->|apply fills| Session
+    Orders -->|live orders| Live
+    Live -->|orders returned| CallerBroker["Caller-provided broker"]
+    CallerBroker -->|fill reports via on_fill| Live
+    Live -->|reported fills| Session
+
+    Engine -->|stats and portfolio state| Collector["Python backtest wrapper<br/>collects curves and weights"]
+    Collector --> Result["BacktestResult"]
+    Result --> SDK
+
+    Native -->|feature and options calls| Analytics["Rust analytics<br/>price features, Black–Scholes, IV, SVI, hedging"]
+    Analytics -->|typed outputs| SDK
+```
+
 The core Rust suite is run with `cargo test -p tau`. CI checks formatting, linting, workspace compilation, Rust integration coverage, wheel construction, and a Python smoke workflow.
