@@ -1,4 +1,5 @@
 use crate::error::TauError;
+use rayon::prelude::*;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SmileQuote {
@@ -143,16 +144,22 @@ pub fn fit_svi_slice(
 
     let m_steps = 17;
     let s_grid = [0.03_f64, 0.06, 0.10, 0.16, 0.25, 0.40, 0.65, 1.0];
+    let mut grid = Vec::with_capacity(m_steps * s_grid.len());
     for mi in 0..m_steps {
         let m = k_min + (k_max - k_min) * (mi as f64 / (m_steps - 1) as f64);
         for &sigma in &s_grid {
-            let log_sigma = sigma.ln();
-            let (loss, _) = evaluate(m, log_sigma);
-            if loss < best_loss {
-                best_loss = loss;
-                best_m = m;
-                best_ls = log_sigma;
-            }
+            grid.push((m, sigma.ln()));
+        }
+    }
+    let candidates: Vec<(f64, f64, f64)> = grid
+        .into_par_iter()
+        .map(|(m, log_sigma)| (evaluate(m, log_sigma).0, m, log_sigma))
+        .collect();
+    for (loss, m, log_sigma) in candidates {
+        if loss < best_loss {
+            best_loss = loss;
+            best_m = m;
+            best_ls = log_sigma;
         }
     }
 

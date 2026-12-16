@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/tau-banner.jpeg" alt="Tau logo with quantitative trading charts" width="100%" />
+</p>
+
 # tau
 
 <p align="center">

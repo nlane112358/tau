@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+rayon = "1.10"
 serde = { version = "1", features = ["derive"], optional = true }
 
 [features]

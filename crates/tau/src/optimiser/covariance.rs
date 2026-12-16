@@ -1,5 +1,6 @@
 use crate::domain::PriceHistory;
 use crate::error::TauError;
+use rayon::prelude::*;
 
 use super::diagonal::validate_neutral_config;
 use super::{
@@ -96,8 +97,8 @@ impl ShrunkCovOptimiser {
             }
         }
 
-        let mut cov = vec![0.0; n * n];
-        for i in 0..n {
+        let compute_upper_row = |i: usize| {
+            let mut row = Vec::with_capacity(n - i);
             for j in i..n {
                 let valid_weight: f64 = (0..w)
                     .filter(|&t| rets[i * w + t].is_finite() && rets[j * w + t].is_finite())
@@ -107,9 +108,7 @@ impl ShrunkCovOptimiser {
                     .filter(|&t| rets[i * w + t].is_finite() && rets[j * w + t].is_finite())
                     .count();
                 if count < 2 || valid_weight <= 0.0 {
-                    if i == j {
-                        cov[i * n + i] = floor2;
-                    }
+                    row.push(if i == j { floor2 } else { 0.0 });
                     continue;
                 }
                 let mean_i = (0..w)
@@ -137,12 +136,28 @@ impl ShrunkCovOptimiser {
                 let denom = (1.0 - sum_w2).max(1e-9);
                 let val = (acc / valid_weight) / denom;
                 if i == j {
-                    cov[i * n + i] = val.max(floor2);
+                    row.push(val.max(floor2));
                 } else {
-                    let shrunk = (1.0 - self.config.shrinkage) * val;
-                    cov[i * n + j] = shrunk;
-                    cov[j * n + i] = shrunk;
+                    row.push((1.0 - self.config.shrinkage) * val);
                 }
+            }
+            row
+        };
+
+        // Keep Rayon overhead out of small universes or short covariance windows.
+        let work = n.saturating_mul(n).saturating_mul(w);
+        let upper_rows: Vec<Vec<f64>> = if work >= 16_384 {
+            (0..n).into_par_iter().map(&compute_upper_row).collect()
+        } else {
+            (0..n).map(compute_upper_row).collect()
+        };
+
+        let mut cov = vec![0.0; n * n];
+        for (i, row) in upper_rows.into_iter().enumerate() {
+            for (offset, value) in row.into_iter().enumerate() {
+                let j = i + offset;
+                cov[i * n + j] = value;
+                cov[j * n + i] = value;
             }
         }
         cov
