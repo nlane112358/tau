@@ -18,7 +18,7 @@ Tau is a Rust portfolio engine with a Python interface for causal multi-asset ba
 At each rebalance, tau chooses target weights by balancing forecast return against portfolio risk and the cost of changing the current positions:
 
 ```math
-\mathbf{w}_t^* = \underset{\mathbf{w}}{\operatorname{argmin}}\;\left[
+\mathbf{w}_t^* = \arg\min_{\mathbf{w}}\;\left[
 \frac{\gamma}{2}\mathbf{w}^{\mathsf T}\Sigma_t\mathbf{w}
 - \boldsymbol{\alpha}_t^{\mathsf T}\mathbf{w}
 + \sum_i c_{i,t}\left|w_i-w_{i,t-1}\right|
