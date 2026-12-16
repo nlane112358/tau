@@ -32,6 +32,10 @@ rustc-ice-*.txt
 # Captured live option-chain snapshots
 /lab/data/*.parquet
 
+# Generated synthetic market runs and feature export
+/synthetic-run*/
+/features.csv
+
 # Python bytecode and cache directories
 __pycache__/
 *.py[cod]

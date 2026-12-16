@@ -5,13 +5,23 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-2024%20%7C%201.85%2B-000000?logo=rust&logoColor=white" alt="Rust 2024 | 1.85+" />
   <img src="https://img.shields.io/badge/Python-%3E%3D3.9%20%7C%20abi3-3776AB?logo=python&logoColor=white" alt="Python >=3.9 | abi3" />
-  <img src="https://img.shields.io/badge/Core-Zero%20Deps%20%7C%20Causal-16a34a" alt="Core: Zero Deps | Causal" />
+  <img src="https://img.shields.io/badge/Core-Rust%20%7C%20Causal-16a34a" alt="Core: Rust | Causal" />
   <a href="https://github.com/nlane112358/tau/actions/workflows/ci.yml"><img src="https://github.com/nlane112358/tau/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
-**Deterministic, Strictly Causal Quantitative Trading Core, L1 Dollar-Neutral Optimiser, and Python / PyO3 Research & Live SDK — Zero Runtime Dependencies in Core.**
+**Deterministic quantitative options and volatility research, causal portfolio simulation, and a Python / PyO3 research SDK.**
 
 Tau is a Rust portfolio engine with a Python interface for causal multi-asset backtests and live strategy sessions. Configure a strategy once, run it on historical bars, and inspect the same signals, portfolio constraints, and risk controls one bar at a time.
+
+## Options and volatility research
+
+Tau includes a contract-level European cash-settled options replay engine, with next-snapshot multi-leg execution, bid/ask and fee accounting, settlement, portfolio Greeks, spot/volatility stress scenarios, a causal EWMA variance baseline and quote-aware model-value comparisons. The synthetic market crate supplies reproducible option chains without a data subscription. The existing multi-asset portfolio engine remains available for general research. The options replay API is currently Rust-only and is not a live options broker or an exchange margin engine.
+
+```sh
+cargo run --release --locked -p tau-synthetic --example options_replay > options_nav.csv
+```
+
+See [options research and replay](docs/options-research.md) for execution semantics, mathematical units and limitations.
 
 ## Portfolio objective
 

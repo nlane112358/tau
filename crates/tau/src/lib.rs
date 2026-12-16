@@ -1,6 +1,7 @@
 pub mod domain;
 pub mod engine;
 pub mod error;
+pub mod options;
 pub mod optimiser;
 pub mod risk;
 pub mod signals;

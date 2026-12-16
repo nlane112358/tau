@@ -262,3 +262,31 @@ impl DataFeed for UnderlyingFeed {
         }))
     }
 }
+
+/// Convert only observable data to the options replay engine. Use a fresh session per path.
+impl From<MarketFrame> for tau::options::Frame {
+    fn from(frame: MarketFrame) -> Self {
+        fn contract(c: Contract) -> tau::options::Contract {
+            tau::options::Contract {
+                id: c.id,
+                strike: c.strike,
+                expiry_ns: c.expiry_ts_ns,
+                kind: c.kind,
+                multiplier: c.multiplier,
+            }
+        }
+        Self {
+            ts_ns: frame.ts_ns,
+            spot: frame.spot,
+            rate: frame.rate,
+            dividend_yield: frame.dividend_yield,
+            quotes: frame.quotes.into_iter().map(|q| tau::options::Quote {
+                contract: contract(q.contract), bid: q.bid, ask: q.ask,
+                bid_size: q.bid_size, ask_size: q.ask_size,
+            }).collect(),
+            settlements: frame.settlements.into_iter().map(|s| tau::options::Settlement {
+                contract: contract(s.contract), payoff: s.payoff,
+            }).collect(),
+        }
+    }
+}

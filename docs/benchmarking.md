@@ -69,7 +69,6 @@ for n in 32 64 128 256; do
       --output "benchmarks/results/core-${n}-${t}.json"
   done
 done
-
 ```
 
 Large asset counts or long windows can be costly. Rayon's worker count is
@@ -97,9 +96,3 @@ implementations become available.
 
 Hosted CI machines are noisy: do not use their results as strict timing gates.
 Use a controlled runner for performance regressions.
-
-## Validation status
-
-`cargo check -p tau-bench --all-targets --offline` succeeds in this checkout.
-Unit tests and performance measurements have not been run as part of adding the
-crate; run the documented release workloads before interpreting results.
