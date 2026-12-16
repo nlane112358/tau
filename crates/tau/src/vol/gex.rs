@@ -154,10 +154,11 @@ pub fn analyze_gex_profile(
             if closest.is_none_or(|old: f64| (root - spot).abs() < (old - spot).abs()) {
                 closest = Some(root);
             }
-        } else if g == 0.0 && prev_g != 0.0 {
-            if closest.is_none_or(|old: f64| (s - spot).abs() < (old - spot).abs()) {
-                closest = Some(s);
-            }
+        } else if g == 0.0
+            && prev_g != 0.0
+            && closest.is_none_or(|old: f64| (s - spot).abs() < (old - spot).abs())
+        {
+            closest = Some(s);
         }
         prev_s = s;
         prev_g = g;
