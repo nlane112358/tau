@@ -18,6 +18,12 @@ The exporter streams `market.csv`, `quotes.csv` and `settlements.csv`; `experime
 
 ## API
 
+The Python binding exposes the same observable market generator for notebook
+research. After building `tau-py` and installing its Pandas extra, call
+`tau.generate_synthetic_data(paths=4, steps=90, seed=43)` to receive in-memory
+`market`, `quotes`, and `settlements` DataFrames, or use `tau.SyntheticPath` to
+consume frames one at a time.
+
 ```rust
 use tau_synthetic::{MarketConfig, MarketPath};
 

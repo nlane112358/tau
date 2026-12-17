@@ -1,0 +1,25 @@
+[Unit]
+Description=Tau IBKR tau-ingest (paper, read only)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=tau
+Group=tau
+EnvironmentFile=/etc/tau/host.env
+ExecStart=/usr/local/bin/tau-ingest
+Restart=on-failure
+RestartSec=10s
+KillSignal=SIGINT
+TimeoutStopSec=60s
+StateDirectory=tau
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

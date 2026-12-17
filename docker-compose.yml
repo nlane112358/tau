@@ -1,0 +1,52 @@
+name: tau
+services:
+  ib-gateway:
+    image: ${IB_GATEWAY_IMAGE:-ghcr.io/gnzsnz/ib-gateway:stable}
+    restart: unless-stopped
+    environment:
+      TWS_USERID: ${TWS_USERID:?set TWS_USERID in .env}
+      TWS_PASSWORD_FILE: /run/secrets/tws_password
+      VNC_SERVER_PASSWORD_FILE: /run/secrets/vnc_password
+      TRADING_MODE: paper
+      READ_ONLY_API: "yes"
+      TWS_ACCEPT_INCOMING: accept
+      AUTO_RESTART_TIME: "11:45 PM"
+      TIME_ZONE: America/New_York
+      TZ: America/New_York
+      TWOFA_TIMEOUT_ACTION: restart
+      RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"
+      EXISTING_SESSION_DETECTED_ACTION: manual
+    secrets:
+      - tws_password
+      - vnc_password
+    ports:
+      - "127.0.0.1:4002:4004"
+      - "127.0.0.1:5900:5900"
+    networks: [gateway]
+    # Socket reachability only; tau-ibkr checks the authenticated API.
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/4004'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+  questdb:
+    image: ${QUESTDB_IMAGE:-questdb/questdb:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:8812:8812"
+      - "127.0.0.1:9009:9009"
+    volumes:
+      - questdb-data:/var/lib/questdb
+    networks: [database]
+networks:
+  gateway:
+  database:
+volumes:
+  questdb-data:
+secrets:
+  tws_password:
+    file: ./secrets/tws_password.txt
+  vnc_password:
+    file: ./secrets/vnc_password.txt

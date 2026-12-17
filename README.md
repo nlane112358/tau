@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="assets/tau-banner.jpeg" alt="Tau logo with a glowing blue and violet data mesh" width="100%" />
-</p>
+# Tau
 
 <p align="center">
   <img src="https://img.shields.io/badge/Rust-2024%20%7C%201.85%2B-000000?logo=rust&logoColor=white" alt="Rust 2024 | 1.85+" />
@@ -100,6 +98,13 @@ fit = tau.fit_svi(strikes, implied_vols, forward=forward, t_years=expiry_years)
 print(fit.rho, fit.rmse_vol, fit.butterfly_arb_free)
 ```
 
+The synthetic options generator is also available in Python. Install the Pandas
+extra, then use `tau.generate_synthetic_data(paths=4, steps=90, seed=43)` to
+create in-memory market, quote, and settlement DataFrames for notebooks. See
+[`synthetic_visualization.ipynb`](cookbook/research/synthetic_visualization.ipynb)
+for a plotting example. For streaming, use `tau.SyntheticPath` to consume one
+path's observable frames at a time.
+
 ## Research workflow
 
 Start a new investigation from [`cookbook/template.ipynb`](cookbook/template.ipynb). It provides a reusable structure for loading timestamped prices, configuring a strategy, running a backtest, and recording evaluation notes. The template expects a local CSV price file, so you can use your own data source and universe.
@@ -186,3 +191,9 @@ See [Market data backends](docs/data-backends.md) for streaming ingestion, recei
 options markets. Offline forward-variance labels and training-only normalisation
 are kept separate from live inference. See [features documentation](docs/features.md)
 for semantics, split rules, example commands and deployment compatibility checks.
+
+### IBKR paper VPS
+
+See [IBKR VPS deployment](docs/ibkr-vps.md) for a loopback-only Gateway and
+QuestDB stack, independent Rust quote collector and broker-state observer.
+This is read-only paper infrastructure, not a live trading backend.

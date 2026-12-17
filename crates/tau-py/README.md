@@ -122,3 +122,27 @@ calendar = tau.check_calendar_arbitrage([short_fit.slice, fit.slice])
 Start a research notebook from [`template.ipynb`](../../cookbook/template.ipynb), which includes timestamped price loading, strategy configuration, backtesting, and result inspection.
 
 The Python test suite lives in `tests/` and runs with `python -m pytest crates/tau-py/tests` after installing the `test` and `research` extras.
+
+## Generate synthetic options data
+
+Install the Pandas extra, then generate a small in-memory experiment directly
+from Python or a notebook:
+
+```python
+import tau
+
+synthetic = tau.generate_synthetic_data(paths=4, steps=90, seed=43)
+market = synthetic.market
+quotes = synthetic.quotes
+settlements = synthetic.settlements
+```
+
+The three attributes are Pandas DataFrames with the same observable columns as
+the `tau-synthetic` CSV exporter. Path IDs cycle through the baseline,
+no-Q-shift/no-Q-jump, high-variance, and scheduled-crash scenarios. For lower
+memory use or a custom scenario, iterate one path at a time with
+`tau.SyntheticPath(steps=90, seed=43, path_id=0, scenario="baseline")`; each
+frame contains market fields and lists of quote and settlement rows. Pass a
+scenario to `generate_synthetic_data` to repeat it for every path; valid names
+are `baseline`, `no_q_shift_jumps`, `high_variance`, and `scheduled_crash`. The
+generator does not export latent variance or other simulator-only state.

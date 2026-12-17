@@ -5,6 +5,7 @@ mod features;
 mod live;
 mod options;
 mod results;
+mod synthetic;
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -24,6 +25,7 @@ use options::{
     net_dealer_gex_at_spot_py, simulate_delta_hedge_py,
 };
 use results::{PyBacktestResult, PyOrder, PyPerformanceStats};
+use synthetic::PySyntheticPath;
 
 #[pymodule]
 fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -48,6 +50,7 @@ fn _core(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyCalendarArbitrageReport>()?;
     module.add_class::<PyDeltaHedgeResult>()?;
     module.add_class::<PyGexProfile>()?;
+    module.add_class::<PySyntheticPath>()?;
     module.add_function(wrap_pyfunction!(run_backtest, module)?)?;
     module.add_function(wrap_pyfunction!(run_backtest_arrays, module)?)?;
     module.add_function(wrap_pyfunction!(price_features, module)?)?;

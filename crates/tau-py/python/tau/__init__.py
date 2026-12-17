@@ -8,6 +8,7 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from . import _core
+from .synthetic import SyntheticData, generate_synthetic_data
 
 Side = _core.Side
 KillSwitchMode = _core.KillSwitchMode
@@ -37,6 +38,7 @@ check_calendar_arbitrage = _core.check_calendar_arbitrage
 DeltaHedgeResult = _core.DeltaHedgeResult
 simulate_delta_hedge = _core.simulate_delta_hedge
 GexProfile = _core.GexProfile
+SyntheticPath = _core.SyntheticPath
 __version__ = _core.__version__
 
 
