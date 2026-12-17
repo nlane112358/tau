@@ -3,7 +3,7 @@ use tau::{
     runtime::{DataBackend, DataPoll},
 };
 use tau_data::synthetic::{MarketConfig, Synthetic, SyntheticEvents};
-use tau_features::{Feature, FeatureConfig, FeaturePipeline};
+use tau_data::features::{Feature, FeatureConfig, FeaturePipeline};
 
 fn rows<D: DataBackend>(mut feed: D) -> Vec<(i64, i64, Vec<f64>)> {
     let mut features = FeaturePipeline::new(FeatureConfig::default()).unwrap();

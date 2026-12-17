@@ -3,7 +3,7 @@ members = [
     "crates/tau",
     "crates/tau-py",
     "crates/tau-data",
-    "crates/tau-features",
+    "crates/tau-ml",
 ]
 default-members = ["crates/tau", "crates/tau-py"]
 resolver = "2"

@@ -1,10 +1,12 @@
 [package]
-name = "tau-features"
+name = "tau-ml"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
 tau = { path = "../tau" }
+tau-data = { path = "../tau-data" }
+burn = { version = "=0.18.0", default-features = false, features = ["std", "ndarray", "autodiff"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -1,14 +1,14 @@
 # Causal features and offline datasets
 
-`tau-features` is a native Rust library depending on `tau` and the existing
-Serde stack, not on Burn, Python or any particular market data vendor. It consumes
+`tau_data::features` is the native Rust feature module in `tau-data`. It depends
+on `tau` and Serde, not on Burn, Python or any particular market data vendor. It consumes
 `MarketEnvelope` from the data-backends patch. Both atomic snapshots and
 `ChainFeed` reconstructed snapshots use the same feature implementation.
 
 ## Run
 
 ```sh
-cargo test --locked -p tau-features -p tau-data
+cargo test -p tau-data
 ```
 
 Build offline datasets with `DatasetBuilder`, `PathSplit` or
@@ -19,14 +19,14 @@ training-fitted normaliser before training and inference.
 ## Live/replay use
 
 ```rust,ignore
-use tau_features::{Feature, FeatureConfig, FeaturePipeline, Normaliser};
+use tau_data::features::{Feature, FeatureConfig, FeaturePipeline, Normaliser};
 
 let mut features = FeaturePipeline::new(FeatureConfig::default())?;
 let normaliser = Normaliser::from_json(&artifact_json, features.schema())?;
 // In a strategy callback: use ctx.market, not a future/preloaded frame.
 if let Some(row) = features.update(ctx.market)? {
     let input: Vec<f32> = normaliser.transform(features.schema(), &row)?;
-    // Pass input to a Burn model (not implemented in this patch).
+    // Pass input to a model, or use tau_ml::NeuralForecaster directly.
 }
 ```
 
@@ -97,6 +97,6 @@ cryptographic authentication. No clipping or adaptive live refitting occurs.
 The first implementation supplies the fixed 20-column market feature schema,
 streamed single-horizon labels, split rules and a normalisation artifact. OHLC
 estimators, portfolio exposures, multi-asset correlations, full surface fits,
-multi-horizon batching, Parquet, Burn datasets/training and production artifact
+multi-horizon batching, Parquet and production artifact
 signing remain follow-up work. Compilation and runtime regression tests must
 pass before using this patch in research or deployment.

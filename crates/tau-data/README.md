@@ -77,3 +77,8 @@ cargo build --locked -p tau-data --release --features ibkr --bins
 Default builds do not compile IBKR dependencies; the shared lockfile does
 resolve them. The three host binaries keep their original names and are located
 in the workspace `target/release` after the above build.
+
+## Causal features
+
+The former standalone feature crate is now `tau_data::features`. See
+[feature semantics](../../docs/features.md) and [ML training](../../docs/ml.md).

@@ -42,6 +42,9 @@ jobs:
       - name: Run core and synthetic tests (without IBKR)
         run: cargo test --locked -p tau -p tau-data --features tau-data/data-json,tau/journal-json
 
+      - name: Run ML tests
+        run: cargo test --locked -p tau-ml
+
       - name: Run data provider tests (including IBKR offline tests)
         run: cargo test --locked -p tau-data --all-features
 

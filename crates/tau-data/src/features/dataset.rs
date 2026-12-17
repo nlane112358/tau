@@ -1,5 +1,5 @@
 //! Offline-only labels and leakage-aware splits. Never use this in live inference.
-use crate::{
+use super::{
     Feature, FeatureConfig, FeaturePipeline, FeatureRow, FeatureSchema, config_error, elapsed,
     invalid,
 };

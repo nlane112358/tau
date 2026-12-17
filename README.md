@@ -181,10 +181,16 @@ See [Market data backends](docs/data-backends.md) for streaming ingestion, recei
 
 ### Native causal feature datasets
 
-`tau-features` extracts the same observable features from synthetic and replayed
+`tau_data::features` extracts the same observable features from synthetic and replayed
 options markets. Offline forward-variance labels and training-only normalisation
 are kept separate from live inference. See [features documentation](docs/features.md)
 for semantics, split rules, usage guidance and deployment compatibility checks.
+
+### Native machine learning
+
+`tau-ml` provides a Burn residual variance forecaster with path-isolated training,
+validation-selected weights and a portable inference artifact. See
+[ML documentation](docs/ml.md).
 
 ### IBKR paper VPS
 

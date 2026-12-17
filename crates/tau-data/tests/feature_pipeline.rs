@@ -4,7 +4,7 @@ use tau::{
     runtime::{EventTime, MarketEnvelope, MarketEvent, SnapshotProvenance},
     vol::{OptionKind, black_scholes},
 };
-use tau_features::{
+use tau_data::features::{
     ChronologicalSplit, DatasetBuilder, Feature, FeatureConfig, FeaturePipeline, ForwardVariance,
     Normaliser, NormaliserFit, PathSplit, Split, YEAR_NS,
 };
@@ -207,7 +207,7 @@ fn normalisation_train_only_and_roundtrip() {
     assert_eq!(z[4], 0.0);
     assert_eq!(z[5], 0.0);
     assert!((z[0] - 1.0).abs() < 1e-5);
-    let wrong = tau_features::FeatureSchema::new(FeatureConfig {
+    let wrong = tau_data::features::FeatureSchema::new(FeatureConfig {
         lookback: 2,
         ..config()
     })

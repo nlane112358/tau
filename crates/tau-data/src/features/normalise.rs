@@ -1,6 +1,6 @@
 //! Training-only Welford fitting, with exact schema and missingness validation.
-use crate::pipeline::{MASK_COLUMNS, MASKS};
-use crate::{FeatureRow, FeatureSchema, LabelledRow, Split, config_error, invalid};
+use super::pipeline::{MASK_COLUMNS, MASKS};
+use super::{FeatureRow, FeatureSchema, LabelledRow, Split, config_error, invalid};
 use serde::{Deserialize, Serialize};
 use tau::error::TauError;
 
