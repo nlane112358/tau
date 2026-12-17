@@ -6,9 +6,9 @@ reports asynchronous partial fills, commissions and account state. Treating a
 submitted order as filled or deriving cash from an incomplete snapshot would
 break that contract. There is no `tau-ml`, Burn model or production strategy in
 this checkout. The two binaries below collect market observations and monitor
-broker state; neither places/cancels an order. The research workspace and its
-existing Cargo.lock remain unchanged. The new crate is an independent workspace
-under `crates/tau-ibkr` so its dependencies do not disturb locked research CI.
+broker state; neither places/cancels an order. The collector and observer now live in `tau-data::ibkr`, behind the optional
+`ibkr` feature. Broker dependencies are not compiled for default research builds,
+but are resolved in the shared workspace Cargo.lock.
 
 ## 1. Prerequisites and secure deployment
 
@@ -60,18 +60,17 @@ maximum downtime. Never automate bypassing the 2FA approval.
 ## 2. Build, configure and run
 
 ```sh
-cargo generate-lockfile --manifest-path crates/tau-ibkr/Cargo.toml
-cargo fmt --manifest-path crates/tau-ibkr/Cargo.toml --all
-cargo test --manifest-path crates/tau-ibkr/Cargo.toml --locked
-cargo build --manifest-path crates/tau-ibkr/Cargo.toml --release --locked
-# Archive the generated independent Cargo.lock with your deployed build;
-# the root workspace lock is unaffected.
+cargo check -p tau-data --features ibkr --all-targets
+cargo fmt --all
+cargo test -p tau-data --features ibkr --locked
+cargo build -p tau-data --features ibkr --release --locked --bins
+# Commit/archive the updated root Cargo.lock with your deployed build.
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin tau
 sudo install -d -m 750 -o root -g tau /etc/tau
 sudo install -m 640 -o root -g tau deploy/ibkr/host.env.example /etc/tau/host.env
 sudo install -m 640 -o root -g tau deploy/ibkr/watchlist.example.json /etc/tau/watchlist.json
 sudoedit /etc/tau/host.env /etc/tau/watchlist.json
-sudo install -m 755 crates/tau-ibkr/target/release/{tau-ingest,tau-trader,ibkr-smoke} /usr/local/bin/
+sudo install -m 755 target/release/{tau-ingest,tau-trader,ibkr-smoke} /usr/local/bin/
 # Source the trusted config as root, then run smoke as service user.
 sudo sh -c 'set -a; . /etc/tau/host.env; set +a; runuser -u tau --preserve-environment -- /usr/local/bin/ibkr-smoke'
 sudo install -m 644 deploy/ibkr/tau-{ingest,trader}.service /etc/systemd/system/

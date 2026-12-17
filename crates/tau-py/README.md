@@ -138,7 +138,7 @@ settlements = synthetic.settlements
 ```
 
 The three attributes are Pandas DataFrames with the same observable columns as
-the `tau-synthetic` CSV exporter. Path IDs cycle through the baseline,
+the `tau-data` CSV exporter. Path IDs cycle through the baseline,
 no-Q-shift/no-Q-jump, high-variance, and scheduled-crash scenarios. For lower
 memory use or a custom scenario, iterate one path at a time with
 `tau.SyntheticPath(steps=90, seed=43, path_id=0, scenario="baseline")`; each

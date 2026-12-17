@@ -1,7 +1,7 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use tau_synthetic::{
+use tau_data::synthetic::{
     Contract, Expiry, MarketConfig, MarketFrame, MarketPath, PhysicalModel, PricingModel, Regime,
     Settlement, Shock,
 };
@@ -65,8 +65,8 @@ fn scenario_config(steps: u32, scenario: &str) -> PyResult<MarketConfig> {
 
 fn kind_name(contract: Contract) -> &'static str {
     match contract.kind {
-        tau_synthetic::OptionKind::Call => "call",
-        tau_synthetic::OptionKind::Put => "put",
+        tau_data::synthetic::OptionKind::Call => "call",
+        tau_data::synthetic::OptionKind::Put => "put",
     }
 }
 

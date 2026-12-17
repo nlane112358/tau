@@ -2,11 +2,9 @@
 members = [
     "crates/tau",
     "crates/tau-py",
-    "crates/tau-synthetic",
+    "crates/tau-data",
     "crates/tau-features",
 ]
-# Keep broker/Arrow dependencies out of the research workspace lockfile.
-exclude = ["crates/tau-ibkr"]
 default-members = ["crates/tau", "crates/tau-py"]
 resolver = "2"
 

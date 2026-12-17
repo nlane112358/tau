@@ -1,16 +1,13 @@
 # Options-first research engine
 
-`tau::options` adds contract-based European cash-settled options replay alongside the existing fixed-universe asset engine. `tau-synthetic` can now supply option frames directly. Both use the existing Black–Scholes/IV implementation. No new external dependencies.
+`tau::options` adds contract-based European cash-settled options replay alongside the existing fixed-universe asset engine. `tau-data` can now supply option frames directly. Both use the existing Black–Scholes/IV implementation. The default synthetic provider adds no new external dependencies.
 
 ## Quick start
 
 ```sh
 cargo fmt --all
-cargo test --locked -p tau -p tau-synthetic
-cargo run --release --locked -p tau-synthetic --example options_replay > options_nav.csv
+cargo test --locked -p tau -p tau-data
 ```
-
-The example buys one synthetic ATM straddle and adjusts a hypothetical spot hedge using the currently observed aggregate Black–Scholes delta. It is a mechanical accounting and hedging experiment, not an alpha signal or a claim of profitability. The final sample allows a hedge unwind after expiration. Logs of rejected baskets and failed Greek calculations go to stderr.
 
 ## Replay contract
 

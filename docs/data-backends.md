@@ -3,20 +3,32 @@
 Tau's runtime consumes `MarketEnvelope` from any `DataBackend`. The `tau::data`
 module supplies separate `IngestionBackend`, `StorageBackend` and `ChainFeed`
 interfaces rather than coupling vendor decoding, persistence and strategy state.
-Existing atomic `MarketSnapshot` feeds remain supported. No new external
-crates are needed; `data-json` enables the existing serde/serde_json dependencies.
+Existing atomic `MarketSnapshot` feeds remain supported. Canonical research needs no new external
+crates; `data-json` enables the existing serde/serde_json dependencies.
 
-## Generate and replay synthetic data
+## Provider acquisition (`tau-data`)
 
-```sh
-cargo run --release --locked -p tau-synthetic --features data-json \
-    --example data_replay -- synthetic-events.jsonl > chains.csv
-```
+`tau-data` contains the synthetic generator and optional read-only IBKR adapter.
+Both implement `DataSource::poll_record`, returning `SourcePoll::Record`,
+`Idle` or `End`. A record is either `SourceRecord::Canonical(MarketEnvelope)`
+or `SourceRecord::IbkrTick(IbkrTick)`. The latter has receipt time only and
+must not be passed directly to a strategy or simulated broker.
+
+Synthetic sources also implement the original `DataBackend` directly; no
+runtime changes or additional allocation are required. IBKR subscriptions are
+supervised by `IbkrSource`; `recv_record().await` provides the same vocabulary
+for an async collector. Its `shutdown` drains buffered raw ticks for Bronze.
+The `ibkr` feature enables broker, Tokio and Arrow/Parquet dependencies; default
+research builds do not compile these dependencies. Cargo still resolves them in
+the workspace lockfile. See [the crate README](../crates/tau-data/README.md)
+and [IBKR deployment](ibkr-vps.md).
+
+## Synthetic event streams
 
 `SyntheticEvents` emits definitions, reference observations, quotes, settlements
-and explicit frame boundaries from the existing synthetic market. The example
-writes batches to a fresh file, reopens it, then reconstructs chains in receipt
-order. The output file must not exist. No paid data or Python dependency.
+and explicit frame boundaries. Applications can pass it to `ingest_batch` and
+reconstruct chains from stored records in receipt order. No paid data or Python
+dependency is required.
 
 ## Ingestion and replay
 
@@ -125,7 +137,7 @@ reconstruction and quote-size depletion across different baskets are future work
 
 Raw DBN, Parquet/Arrow and Databento OPRA adapters remain separate follow-up
 implementations. This patch establishes the contract and a working design for
-local canonical storage, not vendor connectivity. JSONL is deliberately simple
+local canonical storage, not a canonical vendor normaliser. Raw IBKR connectivity is available separately via the `ibkr` feature. JSONL is deliberately simple
 for debugging and limited experiments; benchmark Parquet before large-scale data
 collection. The shared data interface does not depend on Burn or Python.
 
@@ -133,7 +145,7 @@ collection. The shared data interface does not depend on Burn or Python.
 
 ```sh
 cargo fmt --all
-cargo test --locked -p tau -p tau-synthetic --all-features
+cargo test --locked -p tau -p tau-data --all-features
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
 

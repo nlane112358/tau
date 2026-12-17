@@ -23,7 +23,7 @@ services:
       - "127.0.0.1:4002:4004"
       - "127.0.0.1:5900:5900"
     networks: [gateway]
-    # Socket reachability only; tau-ibkr checks the authenticated API.
+    # Socket reachability only; tau-data IBKR smoke test checks the authenticated API.
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/4004'"]
       interval: 30s

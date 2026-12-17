@@ -5,18 +5,15 @@ and optional journal. Existing `tau::engine` and `tau::options::OptionsSession`
 remain usable. This is an incremental options-first runtime, not a replacement
 of the entire workspace or a live brokerage implementation.
 
-## Run the example
+## Build and use
 
 ```sh
-cargo test --locked -p tau -p tau-synthetic
+cargo test --locked -p tau -p tau-data
 cargo test --locked -p tau --features journal-json --test runtime
-cargo run --release --locked -p tau-synthetic --example runtime > runtime_nav.csv
 ```
 
-The example buys an ATM straddle in a synthetic market, then reconstructs the
-same run from recorded market inputs using a fresh strategy, risk gate and
-simulated broker. It asserts that the event journals match exactly. It is a
-simulation demonstration, not a profitable strategy claim.
+Compose the source, execution, risk and strategy backends through the runtime
+builder:
 
 ```rust,ignore
 let mut runtime = Runtime::builder()

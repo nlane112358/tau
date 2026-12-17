@@ -1,0 +1,39 @@
+[package]
+name = "tau-data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tau = { path = "../tau" }
+anyhow = { version = "1", optional = true }
+ibapi = { version = "=2.0.0", default-features = false, features = ["async"], optional = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal", "sync"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+arrow-array = { version = "54", optional = true }
+arrow-schema = { version = "54", optional = true }
+parquet = { version = "54", default-features = false, features = ["arrow", "zstd"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"], optional = true }
+# Preserve the IBKR crate's original MSRV constraint.
+time = { version = "=0.3.44", optional = true }
+
+[features]
+default = []
+data-json = ["tau/data-json"]
+ibkr = ["dep:anyhow", "dep:ibapi", "dep:tokio", "dep:serde", "dep:serde_json", "dep:arrow-array", "dep:arrow-schema", "dep:parquet", "dep:reqwest", "dep:time"]
+
+[[bin]]
+name = "tau-ingest"
+required-features = ["ibkr"]
+
+[[bin]]
+name = "tau-trader"
+required-features = ["ibkr"]
+
+[[bin]]
+name = "ibkr-smoke"
+required-features = ["ibkr"]
+
+[dev-dependencies]
+tau-features = { path = "../tau-features" }

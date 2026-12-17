@@ -8,24 +8,13 @@ Serde stack, not on Burn, Python or any particular market data vendor. It consum
 ## Run
 
 ```sh
-cargo test --locked -p tau-features -p tau-synthetic
-cargo run --release --locked -p tau-synthetic --example feature_dataset -- feature-run 100 42
+cargo test --locked -p tau-features -p tau-data
 ```
 
-The example creates a new directory (does not overwrite an existing run), writes
-raw feature/label CSVs for three path-disjoint splits, and saves a normalisation
-artifact fitted only on the training split. `manifest.txt` is written last; do
-not consume incomplete runs. The example uses `MarketConfig::default()` for
-all paths, not calibrated or domain-randomised market dynamics. The manifest is
-an initial completion marker, not a cryptographic or fully portable experiment
-manifest. Split ratios are approximate. Empty splits cause an error.
-
-CSV columns include path ID, schema compatibility ID, feature sequence, spot
-exchange time, decision time, target start/end/availability timestamps and
-annualised variance. All columns before the feature names are metadata or labels,
-not model inputs. In particular, never use path ID, schema ID, future timestamps
-or targets as predictors. The CSV contains unnormalised features; apply the saved
-normaliser before training and inference.
+Build offline datasets with `DatasetBuilder`, `PathSplit` or
+`ChronologicalSplit`, and `NormaliserFit`. Keep path IDs, schema IDs, future
+timestamps and targets as metadata or labels, never as model inputs. Apply the
+training-fitted normaliser before training and inference.
 
 ## Live/replay use
 

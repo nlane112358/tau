@@ -14,6 +14,6 @@ crate-type = ["cdylib"]
 pyo3 = { version = "0.30.1", features = ["abi3-py39", "experimental-inspect"] }
 numpy = "0.30.0"
 tau_core = { package = "tau", path = "../tau", features = ["serde"] }
-tau_synthetic = { package = "tau-synthetic", path = "../tau-synthetic" }
+tau-data = { path = "../tau-data" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0"

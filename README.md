@@ -11,13 +11,20 @@
 
 Tau is a Rust portfolio engine with a Python interface for causal multi-asset backtests and live strategy sessions. Configure a strategy once, run it on historical bars, and inspect the same signals, portfolio constraints, and risk controls one bar at a time.
 
+## Data providers
+
+`tau-data` contains the synthetic market generator and optional IBKR collector.
+Both expose a common acquisition interface; only canonical, timestamp-verified
+observations enter the strategy runtime. See [tau-data](crates/tau-data/README.md)
+for the Rust API and [IBKR deployment](docs/ibkr-vps.md) for the host tools.
+
+**Migration checkout:** run `cargo check --workspace --all-targets --all-features`
+once to resolve the shared lockfile before using `--locked` commands, then commit
+`Cargo.lock`. The new optional IBKR dependency graph has not yet been resolved.
+
 ## Options and volatility research
 
-Tau includes a contract-level European cash-settled options replay engine, with next-snapshot multi-leg execution, bid/ask and fee accounting, settlement, portfolio Greeks, spot/volatility stress scenarios, a causal EWMA variance baseline and quote-aware model-value comparisons. The synthetic market crate supplies reproducible option chains without a data subscription. The existing multi-asset portfolio engine remains available for general research. The options replay API is currently Rust-only and is not a live options broker or an exchange margin engine.
-
-```sh
-cargo run --release --locked -p tau-synthetic --example options_replay > options_nav.csv
-```
+Tau includes a contract-level European cash-settled options replay engine, with next-snapshot multi-leg execution, bid/ask and fee accounting, settlement, portfolio Greeks, spot/volatility stress scenarios, a causal EWMA variance baseline and quote-aware model-value comparisons. The synthetic provider supplies reproducible option chains without a data subscription. The existing multi-asset portfolio engine remains available for general research. The options replay API is currently Rust-only and is not a live options broker or an exchange margin engine.
 
 See [options research and replay](docs/options-research.md) for execution semantics, mathematical units and limitations.
 
@@ -100,16 +107,13 @@ print(fit.rho, fit.rmse_vol, fit.butterfly_arb_free)
 
 The synthetic options generator is also available in Python. Install the Pandas
 extra, then use `tau.generate_synthetic_data(paths=4, steps=90, seed=43)` to
-create in-memory market, quote, and settlement DataFrames for notebooks. See
-[`synthetic_visualization.ipynb`](cookbook/research/synthetic_visualization.ipynb)
-for a plotting example. For streaming, use `tau.SyntheticPath` to consume one
-path's observable frames at a time.
+create in-memory market, quote, and settlement DataFrames for notebook analysis.
+For streaming, use `tau.SyntheticPath` to consume one path's observable frames
+at a time.
 
 ## Research workflow
 
-Start a new investigation from [`cookbook/template.ipynb`](cookbook/template.ipynb). It provides a reusable structure for loading timestamped prices, configuring a strategy, running a backtest, and recording evaluation notes. The template expects a local CSV price file, so you can use your own data source and universe.
-
-Reusable data, factor, and reporting helpers live in [`cookbook/research`](cookbook/research/). The paper-trading adapter scaffold is in [`cookbook/paper_trade.py`](cookbook/paper_trade.py), and [`cookbook/market_data.py`](cookbook/market_data.py) contains an optional Yahoo Finance price loader. That loader requires internet access and the research extras: `python -m pip install './crates/tau-py[research]'`. Yahoo Finance data and a fixed list of surviving stocks are research inputs, not a point-in-time institutional dataset.
+Start a new investigation from [`cookbook/template.ipynb`](cookbook/template.ipynb). It provides a reusable structure for loading and validating timestamped prices, configuring a strategy and execution assumptions, running a backtest, checking sensitivities, and recording conclusions. It expects a local CSV price file; bring your own data source and point-in-time universe.
 
 ## Architecture
 
@@ -180,7 +184,7 @@ See [Market data backends](docs/data-backends.md) for streaming ingestion, recei
 `tau-features` extracts the same observable features from synthetic and replayed
 options markets. Offline forward-variance labels and training-only normalisation
 are kept separate from live inference. See [features documentation](docs/features.md)
-for semantics, split rules, example commands and deployment compatibility checks.
+for semantics, split rules, usage guidance and deployment compatibility checks.
 
 ### IBKR paper VPS
 

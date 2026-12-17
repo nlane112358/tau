@@ -39,8 +39,11 @@ jobs:
       - name: Check workspace
         run: cargo check --workspace --all-targets
 
-      - name: Run core tests
-        run: cargo test --locked -p tau -p tau-synthetic --all-features
+      - name: Run core and synthetic tests (without IBKR)
+        run: cargo test --locked -p tau -p tau-data --features tau-data/data-json,tau/journal-json
+
+      - name: Run data provider tests (including IBKR offline tests)
+        run: cargo test --locked -p tau-data --all-features
 
   python:
     name: Python wheel build & tests
