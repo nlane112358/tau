@@ -116,7 +116,6 @@ Reusable data, factor, and reporting helpers live in [`cookbook/research`](cookb
 1. **Rust core (`crates/tau`)** contains market and portfolio accounting, alpha signals, volatility and covariance models, constrained optimisers, risk guards, option pricing and volatility-surface fitting, the shared `TradingSession`, and feed/broker interfaces. The core has no third-party runtime dependencies by default; its optional `serde` feature supports session snapshots.
 2. **Python package (`crates/tau-py/python/tau`)** provides frame conversion, labelled result views, live-session snapshots, and typed SVI, Greek, and delta-hedge results over the native `tau._core` PyO3 extension. Bulk calculations release the GIL.
 3. **Shared session logic** handles market updates, signal blending, optimisation, drawdown checks, and order generation for both the Rust `TradingEngine` and Python `LiveSession`. Execution adapters provide fills separately.
-4. **Native benchmarks (`crates/tau-bench`)** measure selected core workloads offline.
 
 ```mermaid
 flowchart TD
@@ -164,18 +163,9 @@ flowchart TD
 
     Native -->|feature and options calls| Analytics["Rust analytics<br/>price features, Black–Scholes, IV, SVI, hedging"]
     Analytics -->|typed outputs| SDK
-
-    Bench["tau-bench<br/>offline core workloads"]
-    Bench -->|measure| Signals
-    Bench -->|measure| Optimiser
-    Bench -->|measure| Analytics
 ```
 
 The core Rust suite is run with `cargo test -p tau`. CI checks formatting, linting, workspace compilation, Rust integration coverage, wheel construction, and a Python smoke workflow.
-
-## Native performance benchmarks
-
-Build and run the offline core benchmarks with `cargo build --release -p tau-bench` and `target/release/tau-bench`. See the [benchmark results table](benchmarks/results/README.md) and [benchmarking guide](docs/benchmarking.md) for current results, workloads, and regression comparisons.
 
 ### Event-driven options runtime
 
